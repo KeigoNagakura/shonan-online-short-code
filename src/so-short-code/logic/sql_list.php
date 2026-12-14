@@ -32,6 +32,8 @@ function SoScGetItemsPostOfCategory($slug, $list)
     $sqlTxt .= "     AND";
     $sqlTxt .= "     posts.post_mime_type = 'item'";
     $sqlTxt .= "     AND";
+	$sqlTxt .= "     posts.post_password = ''";
+	$sqlTxt .= "     AND";
 	$sqlTxt .= "     taxonomy.taxonomy = 'category'";
     $sqlTxt .= "     AND";
 	$sqlTxt .= "     terms.slug = %s";
@@ -100,14 +102,15 @@ function SoScGetItemMinAndMaxPayment($postId)
 		];
 	}
     // 最少と最大を取得
-    $minPay = 9999999999;
-    $maxPay = 0;
+    $minPay = null;
+    $maxPay = null;
     foreach($skuList AS $val) {
-        if ($minPay > (int)$val['price']) {
-            $minPay = (int)$val['price'];
+        $price = (int) $val['price'];
+        if (null === $minPay || $minPay > $price) {
+            $minPay = $price;
         }
-        if ($maxPay < (int)$val['price']) {
-            $maxPay = (int)$val['price'];
+        if (null === $maxPay || $maxPay < $price) {
+            $maxPay = $price;
         }
     }
     $res = [

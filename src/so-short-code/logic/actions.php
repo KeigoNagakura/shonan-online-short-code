@@ -13,15 +13,6 @@ function sosc_enqueue_first_front_assets() {
 add_action('wp_enqueue_scripts', 'sosc_enqueue_first_front_assets', 0);
 
 /**
- * Make the jQuery `$` alias available throughout WordPress.
- */
-function sosc_enqueue_jquery_dollar_alias() {
-    wp_enqueue_script('sosc-jquery-dollar', SOSC_JS_PATH . 'jquery-dollar.js', ['jquery'], SOSC_CSS_JS_TIME, false);
-}
-add_action('wp_enqueue_scripts', 'sosc_enqueue_jquery_dollar_alias', 0);
-add_action('admin_enqueue_scripts', 'sosc_enqueue_jquery_dollar_alias', 0);
-
-/**
  * 管理画面：特定ページだけCSS/JS読み込み
  * ※基本的に先読み込み(テンプレート優先)
  */
@@ -78,6 +69,9 @@ function sosc_enqueue_admin_last_assets($hook) {
     if (!$page || !in_array($page, SOSC_ADMIN_PAGES, true)) {
         return;
     }
+    if ('sosc_menu' === $page) {
+        wp_enqueue_media();
+    }
     sosc_enqueue_last_assets();
     wp_enqueue_script('sosc-admin-tabs', SOSC_JS_PATH . 'admin-tabs.js', [], SOSC_CSS_JS_TIME, true);
 }
@@ -92,6 +86,15 @@ function sosc_handle_save_settings() {
     }
     check_admin_referer('sosc_save_settings', 'sosc_nonce');
 
+    $stamp_id = null;
+    if (isset($_POST['sosc_document_stamp_id'])) {
+        $stamp_input = is_string($_POST['sosc_document_stamp_id']) ? wp_unslash($_POST['sosc_document_stamp_id']) : '';
+        $stamp_id = ctype_digit($stamp_input) ? (int) $stamp_input : -1;
+        if ($stamp_id < 0 || ($stamp_id && !\ShonanOnline\ShortCode\Documents\Download::stamp_path($stamp_id))) {
+            sosc_redirect_settings_notice('帳票用ハンコには2MB以下・縦横1～2000pxのPNGまたはJPEG画像を選択してください。', true);
+        }
+    }
+
     global $wpdb;
     if (false === $wpdb->query('START TRANSACTION')) {
         sosc_redirect_settings_notice('設定保存用のトランザクションを開始できませんでした。データベースの状態を確認してください。', true);
@@ -102,6 +105,12 @@ function sosc_handle_save_settings() {
     }
     $font = isset($_POST['font_change_select']) ? sanitize_key(wp_unslash($_POST['font_change_select'])) : 'default';
     $results[] = sosc_set_value('font_change_select', in_array($font, ['default', 'noto-serif-jp'], true) ? $font : 'default');
+
+    if (null !== $stamp_id) {
+        $current_stamp_id = (int) get_option('sosc_document_stamp_id', 0);
+        $saved = $current_stamp_id === $stamp_id || update_option('sosc_document_stamp_id', $stamp_id, false);
+        $results[] = $saved ? true : new WP_Error('document_stamp_save_failed', '帳票用ハンコの設定を保存できませんでした。');
+    }
 
     $backup_enabled = isset($_POST['monthly_backup_is_check']);
     $password = $backup_enabled && \ShonanOnline\ShortCode\Backup\Manager::encryption_available() && isset($_POST['monthly_backup_password']) && is_string($_POST['monthly_backup_password'])
@@ -136,6 +145,11 @@ function sosc_handle_save_settings() {
     }
     if ($error || false === $wpdb->query('COMMIT')) {
         $wpdb->query('ROLLBACK');
+        if (null !== $stamp_id) {
+            wp_cache_delete('sosc_document_stamp_id', 'options');
+            wp_cache_delete('notoptions', 'options');
+            wp_cache_delete('alloptions', 'options');
+        }
         $message = $error ? $error->get_error_message() : '設定を保存できませんでした。';
         sosc_redirect_settings_notice($message, true);
     }
@@ -226,7 +240,7 @@ function sosc_function_assets() {
     // WelCartサービス商品機能状況取得
     $welcartServiceItemStore = sosc_get_value('welcart_service_item_store_is_check', '0');
     if ($welcartServiceItemStore == '1') {
-        wp_enqueue_script('sosc-wc-service-item-store-js', SOSC_JS_PATH . 'short-code/wc_service_item_store.js', ['jquery'], SOSC_CSS_JS_TIME, true);
+        wp_enqueue_script('sosc-wc-service-item-store-js', SOSC_JS_PATH . 'short-code/wc_service_item_store.js', ['jquery'], SOSC_CSS_JS_TIME . '.1', true);
     }
 }
 
@@ -239,7 +253,7 @@ function sosc_front_assets_required() {
         $post = get_queried_object();
         $content = $post instanceof WP_Post ? (string) $post->post_content : '';
         foreach (array_merge(['[sosc_'], \ShonanOnline\ShortCode\FrontDisplay::MARKERS) as $marker) {
-            if (sosc_queried_content_contains($marker)) {
+            if (\ShonanOnline\ShortCode\FrontDisplay::contains($content, $marker)) {
                 $required = true;
                 break;
             }
@@ -254,13 +268,14 @@ function sosc_front_assets_required() {
             'welcart_pick_up_in_store_is_check',
             'welcart_service_item_store_is_check',
         ];
+        $values = sosc_get_values(array_merge($settings, ['font_change_select']));
         foreach ($settings as $setting) {
-            if ('1' === (string) sosc_get_value($setting, '0')) {
+            if ('1' === (string) ($values[$setting] ?? '0')) {
                 $required = true;
                 break;
             }
         }
-        $required = $required || 'default' !== (string) sosc_get_value('font_change_select', 'default');
+        $required = $required || 'default' !== (string) ($values['font_change_select'] ?? 'default');
     }
     return (bool) apply_filters('sosc_force_front_assets', $required);
 }

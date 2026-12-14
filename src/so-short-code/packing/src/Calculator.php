@@ -27,6 +27,7 @@ final class Calculator {
 		$total_weight   = 0;
 		$cool           = false;
 		$individual_fee = 0.0;
+		$individual_boxes = array();
 		$sku_cache      = array();
 		$config_cache   = array();
 		$product_cache  = array();
@@ -37,11 +38,10 @@ final class Calculator {
 			if ( ! $post_id || ! $qty || ( method_exists( $usces, 'getItemDivision' ) && 'shipped' !== $usces->getItemDivision( $post_id ) ) ) {
 				continue;
 			}
-			if ( method_exists( $usces, 'getItemIndividualSCharge' ) && $usces->getItemIndividualSCharge( $post_id ) ) {
-				$charge_id       = $this->individual_charge_id( $delivery_id, $post_id );
-				$individual_fee += $qty * $this->shipping_amount( $charge_id, $country, $pref );
-				continue;
+			if ( $quantity + $qty > (int) Settings::get( 'quantity_limit' ) ) {
+				return new \WP_Error( 'quantity_limit', sprintf( 'このご注文では、対象商品を合計%d点まで同時に購入できます。数量を減らすか、注文を分けてください。', (int) Settings::get( 'quantity_limit' ) ) );
 			}
+			$individual_charge = method_exists( $usces, 'getItemIndividualSCharge' ) && $usces->getItemIndividualSCharge( $post_id );
 			$sku_code = isset( $row['sku'] ) ? urldecode( $row['sku'] ) : '';
 			$sku_key  = $post_id . ':' . $sku_code;
 			if ( ! array_key_exists( $sku_key, $sku_cache ) ) {
@@ -51,6 +51,42 @@ final class Calculator {
 			if ( ! $sku ) {
 				return new \WP_Error( 'sku_not_found', '現在、この商品を含むご注文の配送方法を確定できません。対象商品をカートから外すか、店舗へお問い合わせください。' );
 			}
+			$weight = '1' === (string) Settings::get( 'use_weight' ) ? Settings::sku_weight( $sku->weight ) : 0;
+			if ( false === $weight ) {
+				return new \WP_Error( 'sku_weight_missing', '現在、この商品を含むご注文の配送方法を確定できません。対象商品をカートから外すか、店舗へお問い合わせください。' );
+			}
+			if ( ! array_key_exists( $post_id, $product_cache ) ) {
+				$product_cache[ $post_id ] = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . Database::table( 'products' ) . ' WHERE post_id=%d', $post_id ) );
+			}
+			$product = $product_cache[ $post_id ];
+			if ( $individual_charge ) {
+				$charge_id       = $this->individual_charge_id( $delivery_id, $post_id );
+				$amount = $this->shipping_amount( $charge_id, $country, $pref );
+				$individual_fee += $qty * $amount;
+				$total_weight   += $qty * $weight;
+				$quantity += $qty;
+				$requires_cool = '1' === (string) Settings::get( 'use_cool' ) && $product && $product->cool_required;
+				$cool = $cool || $requires_cool;
+				$charge_index = $usces->get_shipping_charge_index( $charge_id );
+				$method_index = $usces->get_delivery_method_index( $delivery_id );
+				for ( $index = 0; $index < $qty; ++$index ) {
+					$individual_boxes[] = array(
+						'id' => 0,
+						'name' => '送料個別課金商品',
+						'shipping' => $amount,
+						'weight' => $weight,
+						'delivery_method_id' => $delivery_id,
+						'delivery_method_name' => false !== $method_index && isset( $usces->options['delivery_method'][ $method_index ]['name'] ) ? $usces->options['delivery_method'][ $method_index ]['name'] : '',
+						'shipping_charge_id' => $charge_id,
+						'shipping_charge_name' => false !== $charge_index && isset( $usces->options['shipping_charge'][ $charge_index ]['name'] ) ? $usces->options['shipping_charge'][ $charge_index ]['name'] : '',
+						'post_id' => $post_id,
+						'sku_meta_id' => (int) $sku->meta_id,
+						'placements' => array(),
+					);
+				}
+				$item_rows[] = array( 'post_id' => $post_id, 'sku_meta_id' => (int) $sku->meta_id, 'sku_code' => $sku_code, 'quantity' => $qty, 'unit_weight' => $weight, 'cool_required' => (bool) $requires_cool, 'individual_charge' => true );
+				continue;
+			}
 			$config_key = $post_id . ':' . (int) $sku->meta_id;
 			if ( ! array_key_exists( $config_key, $config_cache ) ) {
 				$config_cache[ $config_key ] = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . Database::table( 'skus' ) . ' WHERE post_id=%d AND sku_meta_id=%d', $post_id, $sku->meta_id ) );
@@ -59,17 +95,9 @@ final class Calculator {
 			if ( ! $config || $config->width < 1 || $config->length < 1 || $config->depth < 1 ) {
 				return new \WP_Error( 'sku_configuration_missing', '現在、この商品を含むご注文の配送方法を確定できません。対象商品をカートから外すか、店舗へお問い合わせください。' );
 			}
-			if ( ! array_key_exists( $post_id, $product_cache ) ) {
-				$product_cache[ $post_id ] = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . Database::table( 'products' ) . ' WHERE post_id=%d', $post_id ) );
-			}
-			$product = $product_cache[ $post_id ];
 			$margin  = '1' === (string) Settings::get( 'use_margin' ) && $config->margin_required ? (int) $config->margin : 0;
 			if ( $margin < 0 || $margin > 1000 || $config->width + 2 * $margin > 10000 || $config->length + 2 * $margin > 10000 || $config->depth + 2 * $margin > 10000 || ( '1' === (string) Settings::get( 'use_margin' ) && $config->margin_required && $margin < 1 ) ) {
 				return new \WP_Error( 'sku_configuration_missing', '現在、この商品を含むご注文の配送方法を確定できません。対象商品をカートから外すか、店舗へお問い合わせください。' );
-			}
-			$weight = '1' === (string) Settings::get( 'use_weight' ) ? absint( $sku->weight ) : 0;
-			if ( '1' === (string) Settings::get( 'use_weight' ) && $weight < 1 ) {
-				return new \WP_Error( 'sku_weight_missing', '現在、この商品を含むご注文の配送方法を確定できません。対象商品をカートから外すか、店舗へお問い合わせください。' );
 			}
 			$keep_flat     = '1' === (string) Settings::get( 'use_keep_flat' ) && is_object( $product ) && 1 === (int) $product->keep_flat;
 			$item          = new PackingItem( $post_id . ':' . $sku->meta_id, $config->width + 2 * $margin, $config->length + 2 * $margin, $config->depth + 2 * $margin, $weight, $keep_flat );
@@ -109,6 +137,9 @@ final class Calculator {
 		}
 		if ( '1' === (string) Settings::get( 'use_weight' ) && $total_weight > (int) Settings::get( 'weight_limit' ) ) {
 			return $this->individual( 'weight_over', $cart, $entry, $total_weight );
+		}
+		if ( ! $items && $individual_boxes ) {
+			return array( 'status' => 'packed', 'shipping' => $individual_fee, 'boxes' => $individual_boxes, 'items' => $item_rows, 'weight' => $total_weight, 'cool' => $cool, 'budget' => 0, 'candidate_count' => 1, 'attempts' => array(), 'executions' => 0 );
 		}
 
 		$boxes = $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM ' . Database::table( 'boxes' ) . ' WHERE enabled=1 AND delivery_method_id=%d AND inner_width BETWEEN 1 AND 10000 AND inner_length BETWEEN 1 AND 10000 AND inner_depth BETWEEN 1 AND 10000 ORDER BY (inner_width * inner_length * inner_depth),priority,id', $delivery_id ) );
@@ -158,6 +189,7 @@ final class Calculator {
 			}
 			usort( $candidates, array( $this, 'compare_candidates' ) );
 			$selected = $candidates[0];
+			$selected['boxes'] = array_merge( $selected['boxes'], $individual_boxes );
 			return array(
 				'status'          => 'packed',
 				'shipping'        => $selected['shipping'],

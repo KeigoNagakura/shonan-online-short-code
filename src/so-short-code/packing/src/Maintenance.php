@@ -19,6 +19,9 @@ final class Maintenance {
 			return new \WP_Error( 'maintenance_locked', '別の保守処理が実行中です。しばらく待ってから再実行してください。' );
 		}
 		try {
+			if ( ! isset( $GLOBALS['usces'] ) || ! is_object( $GLOBALS['usces'] ) || ! method_exists( $GLOBALS['usces'], 'get_order_id_by_pre_order_id' ) ) {
+				return new \WP_Error( 'maintenance_order_lookup_unavailable', 'Welcartの注文照合を利用できないため、仮注文の整理を中止しました。' );
+			}
 			$now          = Database::now();
 			$deleted_logs = $wpdb->query( $wpdb->prepare( 'DELETE FROM ' . Database::table( 'logs' ) . ' WHERE expires_at IS NOT NULL AND expires_at < %s LIMIT 10000', $now ) );
 			if ( false === $deleted_logs ) {
@@ -31,7 +34,10 @@ final class Maintenance {
 				return new \WP_Error( 'maintenance_order_read_failed', '仮注文の取得に失敗しました。' );
 			}
 			foreach ( $rows as $row ) {
-				$order_id = isset( $GLOBALS['usces'] ) && method_exists( $GLOBALS['usces'], 'get_order_id_by_pre_order_id' ) ? absint( $GLOBALS['usces']->get_order_id_by_pre_order_id( $row->pre_order_id ) ) : 0;
+				$order_id = absint( $GLOBALS['usces']->get_order_id_by_pre_order_id( $row->pre_order_id ) );
+				if ( '' !== $wpdb->last_error ) {
+					return new \WP_Error( 'maintenance_order_lookup_failed', 'Welcartの注文照合に失敗したため、仮注文の整理を中止しました。' );
+				}
 				if ( $order_id ) {
 					$result = $wpdb->update(
 						Database::table( 'orders' ),

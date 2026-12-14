@@ -36,6 +36,10 @@ final class DatabaseDumper {
 		if ( is_wp_error( $objects ) ) {
 			return $objects;
 		}
+		$boundary = self::validate_site_boundary( $objects );
+		if ( is_wp_error( $boundary ) ) {
+			return $boundary;
+		}
 		$engine_check = self::validate_engines( $objects['tables'] );
 		if ( is_wp_error( $engine_check ) ) {
 			return $engine_check;
@@ -123,6 +127,34 @@ final class DatabaseDumper {
 			}
 		}
 		return $objects;
+	}
+
+	/** Fail closed when the database contains objects outside this WordPress site. */
+	private static function validate_site_boundary( $objects ) {
+		global $wpdb;
+		$prefix = (string) $wpdb->prefix;
+		foreach ( array_merge( $objects['tables'], $objects['views'] ) as $name ) {
+			if ( ! self::belongs_to_site( $name, $prefix ) ) {
+				return new \WP_Error( 'backup_shared_database', __( '別サイトまたは別業務のDBオブジェクトがあるため、月次バックアップを停止しました。専用DBを使用してください。', 'so-short-code' ) );
+			}
+		}
+		foreach ( array( 'routines' => array( 'routine_name', 'routine_schema' ), 'events' => array( 'event_name', 'event_schema' ) ) as $object_type => $columns ) {
+			$rows = $wpdb->get_col( "SELECT {$columns[0]} FROM information_schema.{$object_type} WHERE {$columns[1]} = DATABASE()" );
+			if ( ! is_array( $rows ) || '' !== $wpdb->last_error ) {
+				return new \WP_Error( 'backup_database_boundary_unknown', __( 'DBオブジェクトの所属を確認できないため、月次バックアップを停止しました。', 'so-short-code' ) );
+			}
+			foreach ( $rows as $name ) {
+				if ( ! self::belongs_to_site( $name, $prefix ) ) {
+					return new \WP_Error( 'backup_shared_database', __( '別サイトまたは別業務のDBオブジェクトがあるため、月次バックアップを停止しました。専用DBを使用してください。', 'so-short-code' ) );
+				}
+			}
+		}
+		return true;
+	}
+
+	private static function belongs_to_site( $name, $prefix ) {
+		return '' !== $prefix && str_starts_with( (string) $name, $prefix )
+			&& ! preg_match( '/^' . preg_quote( $prefix, '/' ) . '[0-9]+_/', (string) $name );
 	}
 
 	private static function validate_engines( $tables ) {
@@ -311,7 +343,9 @@ final class DatabaseDumper {
 		if ( $wpdb->options === $table && isset( $row['option_name'] ) && Manager::LOCK_KEY === $row['option_name'] ) {
 			return true;
 		}
-		return $wpdb->prefix . 'so_short_code' === $table
+		$settings_table = $wpdb->prefix . 'so_short_code';
+		$migration_table = preg_match( '/^' . preg_quote( $settings_table, '/' ) . '_backup_[0-9]{14}$/', $table );
+		return ( $settings_table === $table || $migration_table )
 			&& isset( $row['param_name'] )
 			&& 'monthly_backup_password' === $row['param_name'];
 	}

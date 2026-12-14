@@ -64,7 +64,7 @@ final class WelcartIntegration {
 		$post_ids = array();
 		foreach ( (array) $usces->cart->get_cart() as $row ) {
 			$post_id = isset( $row['post_id'] ) ? absint( $row['post_id'] ) : 0;
-			if ( $post_id ) {
+			if ( $post_id && ( ! method_exists( $usces, 'getItemDivision' ) || 'shipped' === $usces->getItemDivision( $post_id ) ) ) {
 				$post_ids[] = $post_id;
 			}
 		}
@@ -143,7 +143,11 @@ final class WelcartIntegration {
 			return $available;
 		}
 		if ( method_exists( $usces, 'getItemIndividualSCharge' ) && $usces->getItemIndividualSCharge( $post_id ) ) {
-			return $available;
+			if ( '1' !== (string) Settings::get( 'use_weight' ) ) {
+				return $available;
+			}
+			$sku = $wpdb->get_row( $wpdb->prepare( "SELECT weight FROM {$wpdb->prefix}usces_skus WHERE post_id=%d AND code=%s LIMIT 1", $post_id, $sku_code ) );
+			return $sku && false !== Settings::sku_weight( $sku->weight );
 		}
 		$sku = $wpdb->get_row( $wpdb->prepare( "SELECT meta_id,weight FROM {$wpdb->prefix}usces_skus WHERE post_id=%d AND code=%s LIMIT 1", $post_id, $sku_code ) );
 		if ( ! $sku ) {
@@ -156,10 +160,16 @@ final class WelcartIntegration {
 		if ( '1' === (string) Settings::get( 'use_margin' ) && $config->margin_required && ( $config->margin < 1 || $config->margin > 1000 || $config->width + 2 * $config->margin > 10000 || $config->length + 2 * $config->margin > 10000 || $config->depth + 2 * $config->margin > 10000 ) ) {
 			return false;
 		}
-		if ( '1' === (string) Settings::get( 'use_weight' ) && absint( $sku->weight ) < 1 ) {
+		if ( '1' === (string) Settings::get( 'use_weight' ) && false === Settings::sku_weight( $sku->weight ) ) {
 			return false;
 		}
-		return $available;
+		$product = $wpdb->get_row( $wpdb->prepare( 'SELECT cool_required,keep_flat FROM ' . Database::table( 'products' ) . ' WHERE post_id=%d', $post_id ) );
+		static $box_cache = array();
+		$revision = Settings::revision();
+		if ( ! isset( $box_cache[ $revision ] ) ) {
+			$box_cache = array( $revision => $wpdb->get_results( 'SELECT * FROM ' . Database::table( 'boxes' ) . ' WHERE enabled=1 AND inner_width BETWEEN 1 AND 10000 AND inner_length BETWEEN 1 AND 10000 AND inner_depth BETWEEN 1 AND 10000' ) );
+		}
+		return $available && Readiness::sku_fits_any_box( $config, $product, Settings::all(), (array) $box_cache[ $revision ], $usces );
 	}
 
 	public static function shipping( $charge, $cart, $entry ) {

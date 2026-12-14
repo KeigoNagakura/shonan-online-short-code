@@ -124,6 +124,18 @@ final class Settings {
 		return '1' === (string) sosc_get_value( 'packing_feature_is_check', '0' );
 	}
 
+	/** Return a valid SKU weight in grams, or false for malformed Welcart data. */
+	public static function sku_weight( $value ) {
+		if ( ! is_string( $value ) && ! is_int( $value ) ) {
+			return false;
+		}
+		$text = (string) $value;
+		if ( ! preg_match( '/^[1-9][0-9]*$/D', $text ) || strlen( $text ) > 7 || ( 7 === strlen( $text ) && strcmp( $text, '1000000' ) > 0 ) ) {
+			return false;
+		}
+		return (int) $text;
+	}
+
 	public static function set_runtime_ready( $ready ) {
 		return sosc_set_value( self::READY_KEY, $ready ? '1' : '0' );
 	}

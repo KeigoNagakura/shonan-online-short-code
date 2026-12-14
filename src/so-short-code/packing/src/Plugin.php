@@ -22,6 +22,7 @@ final class Plugin {
 		add_action( 'admin_menu', array( Admin::class, 'register_menu' ), 30 );
 		add_action( 'admin_init', array( Admin::class, 'handle_actions' ) );
 		add_action( 'admin_post_sosc_packing_export_skus', array( Admin::class, 'export_skus' ) );
+		add_action( 'admin_post_sosc_packing_export_individual', array( Admin::class, 'export_individual' ) );
 		add_action( 'admin_post_sosc_packing_import_skus', array( Admin::class, 'import_skus' ) );
 		add_action( 'admin_post_sosc_packing_commit_skus', array( Admin::class, 'commit_skus' ) );
 		add_action( 'wp_ajax_sosc_packing_checkout_consent', array( WelcartIntegration::class, 'record_checkout_consent' ) );

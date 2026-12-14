@@ -37,6 +37,8 @@ try {
 	}
 	$usces = new class {
 		public $cart;
+		public $individual_post_id = 0;
+		public $service_post_id = 0;
 		public $options = array(
 			'postage_privilege' => 0,
 			'delivery_method' => array( array( 'id' => 101, 'name' => 'Fixture delivery', 'charge' => 201 ) ),
@@ -45,17 +47,27 @@ try {
 		public $pre_id;
 		public function get_delivery_method_index( $id ) { return 101 === (int) $id ? 0 : false; }
 		public function get_shipping_charge_index( $id ) { return 201 === (int) $id ? 0 : false; }
-		public function getItemDivision( $id ) { return 'shipped'; }
-		public function getItemIndividualSCharge( $id ) { return false; }
+		public function getItemDivision( $id ) { return $this->service_post_id === (int) $id ? 'service' : 'shipped'; }
+		public function getItemIndividualSCharge( $id ) { return $this->individual_post_id === (int) $id; }
 		public function get_current_pre_order_id() { return $this->pre_id; }
 		public function getPayments( $name ) { return array( 'settlement' => 'fixture-external' === $name ? 'test_gateway' : 'transfer' ); }
 	};
 	$usces->cart = new class {
 		public $entry;
+		public $items = array();
 		public function get_entry() { return $this->entry; }
+		public function get_cart() { return $this->items; }
 		public function set_order_entry( $values ) { $this->entry['order'] = array_merge( $this->entry['order'], $values ); }
 	};
 	$cart = array( array( 'post_id' => $post_id, 'quantity' => 1, 'sku' => $code ) );
+	if ( true !== \ShonanOnline\ShortCode\Packing\WelcartIntegration::sku_is_purchasable( true, $post_id, $code, 0, 10 ) ) {
+		throw new RuntimeException( 'Packable SKU was blocked.' );
+	}
+	$wpdb->update( $packing_skus, array( 'width' => 10000 ), array( 'post_id' => $post_id, 'sku_meta_id' => $meta_id ) );
+	if ( false !== \ShonanOnline\ShortCode\Packing\WelcartIntegration::sku_is_purchasable( true, $post_id, $code, 0, 10 ) ) {
+		throw new RuntimeException( 'Unpackable SKU remained purchasable.' );
+	}
+	$wpdb->update( $packing_skus, array( 'width' => 10 ), array( 'post_id' => $post_id, 'sku_meta_id' => $meta_id ) );
 	foreach ( array( 'fixture-transfer' => false, 'fixture-external' => true ) as $payment => $external ) {
 		$usces->pre_id = 'sosc-checkout-' . wp_generate_uuid4();
 		$entry = array( 'delivery' => array( 'country' => 'JP', 'pref' => '東京都' ), 'order' => array( 'delivery_method' => 101, 'payment_name' => $payment ) );
@@ -74,6 +86,55 @@ try {
 		if ( ! $confirmed || (int) $confirmed['order_id'] !== $order_id || 'confirmed' !== $confirmed['status'] ) {
 			throw new RuntimeException( 'Order registration failed: ' . $payment );
 		}
+	}
+	$individual_post_id = $post_id + 1;
+	$individual_code = 'sosc-individual-' . wp_generate_uuid4();
+	if ( 1 !== $wpdb->insert( $sku_table, array( 'post_id' => $individual_post_id, 'code' => $individual_code, 'name' => 'individual fixture', 'price' => 1000, 'weight' => '30000' ) ) ) {
+		throw new RuntimeException( 'Could not insert individual-charge SKU.' );
+	}
+	$individual_sku_id = (int) $wpdb->insert_id;
+	$usces->individual_post_id = $individual_post_id;
+	sosc_set_value( 'packing_use_weight', '1' );
+	sosc_set_value( 'packing_weight_limit', '30000' );
+	sosc_set_value( 'packing_individual_shipping_id', '201' );
+	$mixed_cart = array( $cart[0], array( 'post_id' => $individual_post_id, 'quantity' => 1, 'sku' => $individual_code ) );
+	$mixed = ( new \ShonanOnline\ShortCode\Packing\Calculator() )->calculate( $mixed_cart, $entry );
+	if ( ! is_array( $mixed ) || 'individual' !== $mixed['status'] || 'weight_over' !== $mixed['reason'] || 30100 !== $mixed['weight'] ) {
+		throw new RuntimeException( 'Individual-charge SKU weight was excluded from order limit.' );
+	}
+	$wpdb->update( $sku_table, array( 'weight' => '-1' ), array( 'meta_id' => $individual_sku_id ) );
+	$invalid = ( new \ShonanOnline\ShortCode\Packing\Calculator() )->calculate( $mixed_cart, $entry );
+	if ( ! is_wp_error( $invalid ) || 'sku_weight_missing' !== $invalid->get_error_code() ) {
+		throw new RuntimeException( 'Invalid individual-charge SKU weight was accepted.' );
+	}
+	$wpdb->update( $sku_table, array( 'weight' => '100' ), array( 'meta_id' => $individual_sku_id ) );
+	$packed_mixed = ( new \ShonanOnline\ShortCode\Packing\Calculator() )->calculate( $mixed_cart, $entry );
+	if ( ! is_array( $packed_mixed ) || 'packed' !== $packed_mixed['status'] || 2 !== count( $packed_mixed['boxes'] ) || 0 !== $packed_mixed['boxes'][1]['id'] || 1760.0 !== (float) $packed_mixed['shipping'] ) {
+		throw new RuntimeException( 'Individual-charge product was not recorded as a separate parcel.' );
+	}
+	$individual_only = ( new \ShonanOnline\ShortCode\Packing\Calculator() )->calculate( array( array( 'post_id' => $individual_post_id, 'quantity' => 2, 'sku' => $individual_code ) ), $entry );
+	if ( ! is_array( $individual_only ) || 'packed' !== $individual_only['status'] || 2 !== count( $individual_only['boxes'] ) || 1760.0 !== (float) $individual_only['shipping'] ) {
+		throw new RuntimeException( 'Individual-charge-only order lost parcel count or shipping.' );
+	}
+	$products = \ShonanOnline\ShortCode\Packing\Database::table( 'products' );
+	if ( 1 !== $wpdb->insert( $products, array( 'post_id' => $individual_post_id, 'cool_required' => 1, 'created_at' => $now, 'updated_at' => $now ) ) ) {
+		throw new RuntimeException( 'Could not insert cool individual-charge fixture.' );
+	}
+	sosc_set_value( 'packing_use_cool', '1' );
+	$cool_individual = ( new \ShonanOnline\ShortCode\Packing\Calculator() )->calculate( array( array( 'post_id' => $individual_post_id, 'quantity' => 1, 'sku' => $individual_code ) ), $entry );
+	if ( ! is_array( $cool_individual ) || empty( $cool_individual['cool'] ) ) {
+		throw new RuntimeException( 'Cool individual-charge item was not marked.' );
+	}
+	$service_post_id = $post_id + 2;
+	if ( 1 !== $wpdb->insert( $products, array( 'post_id' => $service_post_id, 'cool_required' => 1, 'created_at' => $now, 'updated_at' => $now ) ) ) {
+		throw new RuntimeException( 'Could not insert service product.' );
+	}
+	$usces->service_post_id = $service_post_id;
+	$usces->cart->items = array( array( 'post_id' => $service_post_id, 'quantity' => 1 ) );
+	sosc_set_value( 'packing_use_cool', '1' );
+	$methods = array( 101 );
+	if ( $methods !== \ShonanOnline\ShortCode\Packing\WelcartIntegration::available_delivery_methods( $methods ) ) {
+		throw new RuntimeException( 'Service-only cart incorrectly restricted delivery methods.' );
 	}
 	echo "Packing local checkout: transfer and external-payment snapshots OK\n";
 } finally {
