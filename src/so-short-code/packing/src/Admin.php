@@ -36,6 +36,9 @@ final class Admin {
 	}
 
 	public static function add_product_box() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
 		add_meta_box( 'sosc-packing-product', '箱詰め設定', array( __CLASS__, 'product_box' ), 'post', 'normal', 'default' );
 	}
 
@@ -44,6 +47,9 @@ final class Admin {
 	}
 
 	public static function product_box( $post ) {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
 		if ( ! self::is_welcart_item( $post->ID ) ) {
 			echo '<p>Welcart商品でのみ使用できます。</p>';
 			return;
@@ -85,7 +91,7 @@ final class Admin {
 		if ( ! isset( $_POST['sosc_packing_product_nonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['sosc_packing_product_nonce'] ) ), 'sosc_packing_product_' . $post_id ) ) {
 			return;
 		}
-		if ( wp_is_post_revision( $post_id ) || ! current_user_can( 'edit_post', $post_id ) || ! self::is_welcart_item( $post_id ) ) {
+		if ( wp_is_post_revision( $post_id ) || ! current_user_can( 'manage_options' ) || ! current_user_can( 'edit_post', $post_id ) || ! self::is_welcart_item( $post_id ) ) {
 			return;
 		}
 		$reason = isset( $_POST['sosc_packing_change_reason'] ) ? mb_substr( sanitize_text_field( wp_unslash( $_POST['sosc_packing_change_reason'] ) ), 0, 500 ) : '';
@@ -380,6 +386,9 @@ final class Admin {
 		if ( ! $row || (int) $row->business_revision !== $revision ) {
 			return new \WP_Error( 'individual_conflict', '別の担当者が先に更新しました。画面を再読み込みして確認してください。' );
 		}
+		if ( ! self::can_manage_order( (int) $row->order_id, 'edit' ) ) {
+			return new \WP_Error( 'individual_forbidden', 'この受注を更新する権限がありません。' );
+		}
 		$state = isset( $_POST['individual_state'] ) ? sanitize_key( wp_unslash( $_POST['individual_state'] ) ) : 'pending';
 		if ( ! in_array( $state, array( 'pending', 'working', 'done' ), true ) ) {
 			return new \WP_Error( 'invalid_state', '対応状態が不正です。' );
@@ -390,9 +399,9 @@ final class Admin {
 		if ( ! in_array( $outcome, array( '', 'shipped', 'cancelled', 'not_required' ), true ) || ! in_array( $diff, array( '', 'none', 'store_absorbed', 'charged', 'refunded' ), true ) ) {
 			return new \WP_Error( 'invalid_individual_result', '対応結果または送料差額状況が不正です。' );
 		}
-		$contacted            = empty( $_POST['contacted'] ) ? null : Database::now();
-		$consented            = empty( $_POST['consented'] ) ? null : Database::now();
-		$adjustment_completed = empty( $_POST['adjustment_completed'] ) ? null : Database::now();
+		$contacted            = empty( $_POST['contacted'] ) ? null : ( $row->contacted_at ?: Database::now() );
+		$consented            = empty( $_POST['consented'] ) ? null : ( $row->consented_at ?: Database::now() );
+		$adjustment_completed = empty( $_POST['adjustment_completed'] ) ? null : ( $row->adjustment_completed_at ?: Database::now() );
 		if ( 'fixed' === Settings::get( 'individual_price_policy' ) && 'charged' === $diff ) {
 			return new \WP_Error( 'fixed_policy_charge', '確定送料方式では追加請求完了を選択できません。店舗負担等を選択してください。' );
 		}
@@ -418,6 +427,15 @@ final class Admin {
 				return new \WP_Error( 'invalid_assignee', '担当者には受注管理権限を持つ有効なユーザーを指定してください。' );
 			}
 		}
+		$reason = isset( $_POST['change_reason'] ) && is_string( $_POST['change_reason'] ) ? mb_substr( sanitize_text_field( wp_unslash( $_POST['change_reason'] ) ), 0, 500 ) : '';
+		if ( '' === $reason ) {
+			return new \WP_Error( 'individual_reason_missing', '変更理由を入力してください。' );
+		}
+		$history = null === $row->history || '' === $row->history ? array() : json_decode( $row->history, true );
+		if ( ! is_array( $history ) || array_values( $history ) !== $history ) {
+			return new \WP_Error( 'individual_history_invalid', '対応履歴を読み取れません。更新を停止しました。' );
+		}
+		$now = Database::now();
 		$data   = array(
 			'individual_state'        => $state,
 			'assignee_user_id'        => $assignee ? $assignee : null,
@@ -428,10 +446,23 @@ final class Admin {
 			'consented_at'            => $consented,
 			'adjustment_completed_at' => $adjustment_completed,
 			'operation_note'          => isset( $_POST['operation_note'] ) ? mb_substr( sanitize_textarea_field( wp_unslash( $_POST['operation_note'] ) ), 0, 1000 ) : '',
-			'completed_at'            => 'done' === $state ? Database::now() : null,
+			'completed_at'            => 'done' === $state ? ( $row->completed_at ?: $now ) : null,
 			'business_revision'       => $revision + 1,
-			'updated_at'              => Database::now(),
+			'updated_at'              => $now,
 		);
+		$tracked = array( 'individual_state', 'assignee_user_id', 'actual_shipping_method', 'outcome', 'price_difference_state', 'contacted_at', 'consented_at', 'adjustment_completed_at', 'operation_note', 'completed_at' );
+		$before = array();
+		$after = array();
+		foreach ( $tracked as $field ) {
+			$before[ $field ] = $row->$field;
+			$after[ $field ] = $data[ $field ];
+		}
+		$history[] = array( 'at' => $now, 'user_id' => get_current_user_id(), 'reason' => $reason, 'before' => $before, 'after' => $after );
+		$encoded_history = Database::encode_json( $history );
+		if ( is_wp_error( $encoded_history ) ) {
+			return $encoded_history;
+		}
+		$data['history'] = $encoded_history;
 		$result = $wpdb->update(
 			Database::table( 'orders' ),
 			$data,
@@ -572,6 +603,22 @@ final class Admin {
 
 	public static function dashboard() {
 		self::header( '' );
+		$readiness = Readiness::check();
+		foreach ( $readiness->get_error_codes() as $code ) {
+			echo '<div class="notice notice-warning inline"><p>' . esc_html( $readiness->get_error_message( $code ) ) . '</p>';
+			$posts = $readiness->get_error_data( $code );
+			if ( is_array( $posts ) ) {
+				echo '<ul>';
+				foreach ( $posts as $post_id ) {
+					$url = get_edit_post_link( (int) $post_id );
+					if ( $url ) {
+						echo '<li><a href="' . esc_url( $url ) . '">' . esc_html( get_the_title( (int) $post_id ) ) . '</a></li>';
+					}
+				}
+				echo '</ul>';
+			}
+			echo '</div>';
+		}
 		self::settings_form();
 		self::footer();
 	}
@@ -643,13 +690,26 @@ final class Admin {
 	public static function products() {
 		global $wpdb;
 		self::header( '商品設定状況' );
+		$readiness = Readiness::check();
+		$invalid_posts = array();
+		$global_problem = false;
+		foreach ( $readiness->get_error_codes() as $code ) {
+			$affected = $readiness->get_error_data( $code );
+			if ( is_array( $affected ) && $affected ) {
+				foreach ( $affected as $post_id ) {
+					$invalid_posts[ (int) $post_id ] = true;
+				}
+			} else {
+				$global_problem = true;
+			}
+		}
 		$page_number  = isset( $_GET['paged'] ) ? max( 1, absint( $_GET['paged'] ) ) : 1;
 		$per_page     = 50;
 		$offset       = ( $page_number - 1 ) * $per_page;
 		$budget_count = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ' . Database::table( 'logs' ) . ' WHERE reason_code=%s AND created_at >= %s', 'calculation_budget', gmdate( 'Y-m-d H:i:s', time() - 30 * DAY_IN_SECONDS ) ) );
 		echo '<div class="notice notice-info inline"><p>直近30日の計算予算超過による個別対応配送: <strong>' . esc_html( $budget_count ) . '件</strong>。継続する場合は登録外箱数、SKU行数、購入数量を確認してください。</p></div>';
 		$total_items = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_mime_type='item' AND post_status IN ('publish','draft','pending','private')" );
-		$items       = $wpdb->get_results( $wpdb->prepare( "SELECT p.ID,p.post_title,COUNT(s.meta_id) sku_count,COUNT(ps.id) configured FROM {$wpdb->posts} p LEFT JOIN {$wpdb->prefix}usces_skus s ON s.post_id=p.ID LEFT JOIN " . Database::table( 'skus' ) . " ps ON ps.sku_meta_id=s.meta_id WHERE p.post_mime_type='item' AND p.post_status IN ('publish','draft','pending','private') GROUP BY p.ID ORDER BY p.post_title LIMIT %d OFFSET %d", $per_page, $offset ) );
+		$items       = $wpdb->get_results( $wpdb->prepare( "SELECT p.ID,p.post_title,p.post_status,COUNT(s.meta_id) sku_count,COUNT(ps.id) configured FROM {$wpdb->posts} p LEFT JOIN {$wpdb->prefix}usces_skus s ON s.post_id=p.ID LEFT JOIN " . Database::table( 'skus' ) . " ps ON ps.sku_meta_id=s.meta_id WHERE p.post_mime_type='item' AND p.post_status IN ('publish','draft','pending','private') GROUP BY p.ID ORDER BY p.post_title LIMIT %d OFFSET %d", $per_page, $offset ) );
 		echo '<p><a class="button" href="' . esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=sosc_packing_export_skus' ), 'sosc_packing_export_skus' ) ) . '">SKU設定CSVを出力</a></p>';
 		echo '<form action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" method="post" enctype="multipart/form-data"><input type="hidden" name="action" value="sosc_packing_import_skus">';
 		wp_nonce_field( 'sosc_packing_import_skus' );
@@ -665,8 +725,9 @@ final class Admin {
 		}
 		echo '<table class="widefat striped"><thead><tr><th>商品</th><th>SKU設定</th><th>状態</th><th></th></tr></thead><tbody>';
 		foreach ( $items as $item ) {
-			$ok = (int) $item->sku_count > 0 && (int) $item->sku_count === (int) $item->configured;
-			echo '<tr><td>' . esc_html( $item->post_title ) . '</td><td>' . esc_html( $item->configured . '/' . $item->sku_count ) . '</td><td>' . ( $ok ? '設定済み' : '<strong>不足</strong>' ) . '</td><td><a href="' . esc_url( get_edit_post_link( $item->ID ) ) . '">編集</a></td></tr>';
+			$sku_rows_complete = (int) $item->sku_count > 0 && (int) $item->sku_count === (int) $item->configured;
+			$status = ! $sku_rows_complete || isset( $invalid_posts[ (int) $item->ID ] ) ? '商品設定不足' : ( $global_problem ? '共通設定不足' : ( 'publish' === $item->post_status ? '設定済み' : 'SKU登録済み（公開時に要確認）' ) );
+			echo '<tr><td>' . esc_html( $item->post_title ) . '</td><td>' . esc_html( $item->configured . '/' . $item->sku_count ) . '</td><td>' . esc_html( $status ) . '</td><td><a href="' . esc_url( get_edit_post_link( $item->ID ) ) . '">編集</a></td></tr>';
 		}
 		echo '</tbody></table>';
 		self::pagination( $page_number, (int) ceil( $total_items / $per_page ) );
@@ -1001,12 +1062,47 @@ final class Admin {
 		$page_number = isset( $_GET['paged'] ) ? max( 1, absint( $_GET['paged'] ) ) : 1;
 		$per_page    = 50;
 		$offset      = ( $page_number - 1 ) * $per_page;
-		$total_rows  = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Database::table( 'orders' ) . ' WHERE individual_state IS NOT NULL' );
-		$rows        = $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM ' . Database::table( 'orders' ) . " WHERE individual_state IS NOT NULL ORDER BY FIELD(individual_state,'pending','working','done'),created_at LIMIT %d OFFSET %d", $per_page, $offset ) );
+		$unassigned = isset( $_GET['unassigned'] ) && '1' === $_GET['unassigned'];
+		$where = " WHERE individual_state IS NOT NULL";
+		if ( $unassigned ) {
+			$where .= " AND individual_state IN ('pending','working') AND (assignee_user_id IS NULL OR assignee_user_id=0)";
+		}
+		$sort = " ORDER BY (individual_state='done'),created_at,id";
+		if ( current_user_can( 'manage_options' ) ) {
+			$total_rows = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Database::table( 'orders' ) . $where );
+			$rows = $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM ' . Database::table( 'orders' ) . $where . $sort . ' LIMIT %d OFFSET %d', $per_page, $offset ) );
+		} else {
+			$all_rows = $wpdb->get_results( 'SELECT id,order_id FROM ' . Database::table( 'orders' ) . $where . $sort );
+			$visible = array_values( array_filter( (array) $all_rows, static function ( $row ) {
+				return self::can_manage_order( (int) $row->order_id, 'read' );
+			} ) );
+			$total_rows = count( $visible );
+			$page_ids = array_map( 'intval', wp_list_pluck( array_slice( $visible, $offset, $per_page ), 'id' ) );
+			$rows = array();
+			if ( $page_ids ) {
+				$placeholders = implode( ',', array_fill( 0, count( $page_ids ), '%d' ) );
+				$loaded = $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM ' . Database::table( 'orders' ) . " WHERE id IN ({$placeholders})", $page_ids ) );
+				$by_id = array();
+				foreach ( (array) $loaded as $loaded_row ) {
+					$by_id[ (int) $loaded_row->id ] = $loaded_row;
+				}
+				foreach ( $page_ids as $page_id ) {
+					if ( isset( $by_id[ $page_id ] ) ) {
+						$rows[] = $by_id[ $page_id ];
+					}
+				}
+			}
+		}
 		$users       = get_users( array( 'fields' => array( 'ID', 'display_name' ) ) );
+		$filter_url = $unassigned ? remove_query_arg( array( 'unassigned', 'paged' ) ) : add_query_arg( 'unassigned', '1', remove_query_arg( 'paged' ) );
+		echo '<p><a class="button" href="' . esc_url( $filter_url ) . '">' . ( $unassigned ? 'すべて表示' : '担当者未設定の未処理だけ表示' ) . '</a></p>';
+		$export_url = add_query_arg( 'unassigned', $unassigned ? '1' : '0', admin_url( 'admin-post.php?action=sosc_packing_export_individual' ) );
+		echo '<p><a class="button" href="' . esc_url( wp_nonce_url( $export_url, 'sosc_packing_export_individual' ) ) . '">未処理の一覧をCSV出力</a></p>';
 		echo '<table class="widefat striped"><thead><tr><th>受注ID</th><th>理由・送料</th><th>対応内容</th><th>更新日時</th></tr></thead><tbody>';
 		foreach ( $rows as $row ) {
-			echo '<tr><td>' . esc_html( $row->order_id ) . '</td><td>' . esc_html( $row->reason_code ) . '<br>請求送料: ' . esc_html( $row->shipping_total ) . '</td><td><form method="post">';
+			$hours = self::individual_elapsed_hours( $row->created_at );
+			$alert = 'done' === $row->individual_state ? '' : ( $hours >= 48 ? '⚠ 長期滞留' : ( $hours >= 24 ? '⚠ 注意' : '' ) );
+			echo '<tr><td>' . esc_html( $row->order_id ) . ( '' === $alert ? '' : '<br><strong>' . esc_html( $alert . '（' . $hours . '時間）' ) . '</strong>' ) . '</td><td>' . esc_html( $row->reason_code ) . '<br>請求送料: ' . esc_html( $row->shipping_total ) . '</td><td><form method="post">';
 			wp_nonce_field( 'sosc_packing_individual' );
 			echo '<input type="hidden" name="sosc_packing_action" value="update_individual"><input type="hidden" name="record_id" value="' . esc_attr( $row->id ) . '"><input type="hidden" name="business_revision" value="' . esc_attr( $row->business_revision ) . '">';
 			echo '<label>状態 <select name="individual_state"><option value="pending" ' . selected( 'pending', $row->individual_state, false ) . '>未対応</option><option value="working" ' . selected( 'working', $row->individual_state, false ) . '>対応中</option><option value="done" ' . selected( 'done', $row->individual_state, false ) . '>対応済み</option></select></label> ';
@@ -1017,10 +1113,62 @@ final class Admin {
 			echo '</select></label><br><label>対応結果 <select name="outcome"><option value="">選択</option><option value="shipped" ' . selected( 'shipped', $row->outcome, false ) . '>通常発送</option><option value="cancelled" ' . selected( 'cancelled', $row->outcome, false ) . '>キャンセル</option><option value="not_required" ' . selected( 'not_required', $row->outcome, false ) . '>発送不要</option></select></label> ';
 			echo '<label>実発送方法 <input name="actual_shipping_method" value="' . esc_attr( $row->actual_shipping_method ) . '"></label><br><label>送料差額 <select name="price_difference_state"><option value="">選択</option><option value="none" ' . selected( 'none', $row->price_difference_state, false ) . '>差額なし</option><option value="store_absorbed" ' . selected( 'store_absorbed', $row->price_difference_state, false ) . '>店舗負担</option><option value="charged" ' . selected( 'charged', $row->price_difference_state, false ) . '>追加請求完了</option><option value="refunded" ' . selected( 'refunded', $row->price_difference_state, false ) . '>返金完了</option></select></label><br>';
 			echo '<label><input type="checkbox" name="contacted" value="1" ' . checked( ! empty( $row->contacted_at ), true, false ) . '> 購入者へ連絡済み</label>　<label><input type="checkbox" name="consented" value="1" ' . checked( ! empty( $row->consented_at ), true, false ) . '> 購入者同意済み</label>　<label><input type="checkbox" name="adjustment_completed" value="1" ' . checked( ! empty( $row->adjustment_completed_at ), true, false ) . '> 差額決済・返金手続完了</label><br>';
-			echo '<label>運用メモ<br><textarea name="operation_note" maxlength="1000" rows="3" cols="50">' . esc_textarea( $row->operation_note ) . '</textarea></label><br><button class="button button-primary">更新</button></form></td><td>' . esc_html( get_date_from_gmt( $row->updated_at ) ) . '</td></tr>';
+			echo '<label>運用メモ<br><textarea name="operation_note" maxlength="1000" rows="3" cols="50">' . esc_textarea( $row->operation_note ) . '</textarea></label><br><label>変更理由 <input name="change_reason" maxlength="500" required></label><br><button class="button button-primary">更新</button></form></td><td>' . esc_html( get_date_from_gmt( $row->updated_at ) ) . '</td></tr>';
 		}
 		echo '</tbody></table>';
 		self::pagination( $page_number, (int) ceil( $total_rows / $per_page ) );
+	}
+
+	public static function export_individual() {
+		if ( ! current_user_can( 'manage_options' ) && ! current_user_can( 'wel_manage_order' ) ) {
+			wp_die( '受注管理権限が必要です。', '', array( 'response' => 403 ) );
+		}
+		check_admin_referer( 'sosc_packing_export_individual' );
+		global $wpdb;
+		$where = " WHERE individual_state IN ('pending','working') AND id > %d";
+		if ( isset( $_GET['unassigned'] ) && '1' === $_GET['unassigned'] ) {
+			$where .= ' AND (assignee_user_id IS NULL OR assignee_user_id=0)';
+		}
+		$sql = 'SELECT id,order_id,individual_state,reason_code,created_at,assignee_user_id,updated_at FROM ' . Database::table( 'orders' ) . $where . ' ORDER BY id LIMIT 250';
+		$out = fopen( 'php://output', 'wb' );
+		if ( false === $out ) {
+			wp_die( 'CSVを出力できませんでした。' );
+		}
+		nocache_headers();
+		header( 'Content-Type: text/csv; charset=UTF-8' );
+		header( 'Content-Disposition: attachment; filename="packing-individual.csv"' );
+		fwrite( $out, "\xEF\xBB\xBF" );
+		fputcsv( $out, array( '受注ID', '状態', '理由', '経過時間', '担当者ID', '更新日時', '管理画面URL' ), ',', '"', '' );
+		$cursor = 0;
+		do {
+			$rows = $wpdb->get_results( $wpdb->prepare( $sql, $cursor ) );
+			foreach ( (array) $rows as $row ) {
+				$cursor = (int) $row->id;
+				$order_id = (int) $row->order_id;
+				if ( $order_id < 1 || ! self::can_manage_order( $order_id, 'read' ) ) {
+					continue;
+				}
+				$url = add_query_arg( array( 'page' => 'usces_orderlist', 'order_action' => 'edit', 'order_id' => $order_id, 'wc_nonce' => wp_create_nonce( 'order_edit' ) ), admin_url( 'admin.php' ) );
+				fputcsv( $out, array( $order_id, sanitize_key( $row->individual_state ), ltrim( sanitize_key( $row->reason_code ), '-' ), self::individual_elapsed_hours( $row->created_at ), (int) $row->assignee_user_id, get_date_from_gmt( $row->updated_at, 'Y-m-d H:i:s' ), $url ), ',', '"', '' );
+			}
+		} while ( count( (array) $rows ) === 250 );
+		fclose( $out );
+		exit;
+	}
+
+	private static function individual_elapsed_hours( $created_at ) {
+		$created = strtotime( $created_at . ' UTC' );
+		return false === $created ? 0 : intdiv( max( 0, time() - $created ), HOUR_IN_SECONDS );
+	}
+
+	private static function can_manage_order( $order_id, $action ) {
+		if ( current_user_can( 'manage_options' ) ) {
+			return true;
+		}
+		if ( $order_id < 1 || ! current_user_can( 'wel_manage_order', $order_id ) ) {
+			return false;
+		}
+		return (bool) apply_filters( 'sosc_packing_can_manage_order', true, $order_id, $action );
 	}
 
 	private static function pagination( $current, $total ) {

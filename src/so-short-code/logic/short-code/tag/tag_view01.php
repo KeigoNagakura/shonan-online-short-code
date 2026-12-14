@@ -15,7 +15,7 @@ function sosc_tag_view01($atts)
         $addClass = sosc_sanitize_css_classes($atts['addClass']);
     }
     // 対象タグ
-    $targetTag = explode(',', $atts['tag']);
+    $targetTag = array_map('trim', explode(',', $atts['tag']));
     // タグを取得
     $tagParams = [];
     foreach (get_tags() as $val) {

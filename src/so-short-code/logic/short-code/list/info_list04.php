@@ -18,6 +18,7 @@ function sosc_info_list04($atts)
     $cat_posts = get_posts([
         'category_name'  => $atts['slug'],  // カテゴリをスラッグで指定する場合
         'posts_per_page' => $listCount,     // 表示件数
+		'has_password'   => false,
         'orderby'        => 'date',         // 表示順の基準
         'order'          => 'DESC'          // 昇順・降順
     ]);

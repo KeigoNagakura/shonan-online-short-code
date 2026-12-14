@@ -31,6 +31,31 @@ try {
 		}
 		$ids[ $status ] = (int) $wpdb->insert_id;
 	}
+	$original_usces = $GLOBALS['usces'] ?? null;
+	$GLOBALS['usces'] = new stdClass();
+	try {
+		$unavailable = \ShonanOnline\ShortCode\Packing\Maintenance::run();
+		if ( ! is_wp_error( $unavailable ) || 'maintenance_order_lookup_unavailable' !== $unavailable->get_error_code() || (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE id=%d", $ids['temporary'] ) ) !== 1 ) {
+			throw new RuntimeException( 'Maintenance removed a temporary order without Welcart lookup.' );
+		}
+	} finally {
+		$GLOBALS['usces'] = $original_usces;
+	}
+	$GLOBALS['usces'] = new class {
+		public function get_order_id_by_pre_order_id( $pre_order_id ) {
+			global $wpdb;
+			$wpdb->last_error = 'fixture lookup failure';
+			return null;
+		}
+	};
+	try {
+		$failed = \ShonanOnline\ShortCode\Packing\Maintenance::run();
+		if ( ! is_wp_error( $failed ) || 'maintenance_order_lookup_failed' !== $failed->get_error_code() || (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE id=%d", $ids['temporary'] ) ) !== 1 ) {
+			throw new RuntimeException( 'Maintenance removed an order after a Welcart lookup error.' );
+		}
+	} finally {
+		$GLOBALS['usces'] = $original_usces;
+	}
 	$result = \ShonanOnline\ShortCode\Packing\Maintenance::run();
 	if ( is_wp_error( $result ) || true !== $result ) {
 		throw new RuntimeException( 'Maintenance failed on isolated fixture.' );

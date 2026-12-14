@@ -63,10 +63,27 @@ final class Manager {
 		$file = ABSPATH . '.maintenance';
 		if ( file_exists( $file ) ) {
 			$contents = file_get_contents( $file, false, null, 0, 256 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
-			if ( is_string( $contents ) && false !== strpos( $contents, 'Created temporarily by Shonan Online monthly backup.' ) && filemtime( $file ) < time() - 15 * MINUTE_IN_SECONDS ) {
-				wp_delete_file( $file );
-			} else {
+			$modified = filemtime( $file );
+			if ( ! is_string( $contents ) || false === strpos( $contents, 'Created temporarily by Shonan Online monthly backup.' ) || false === $modified || $modified >= time() - 15 * MINUTE_IN_SECONDS ) {
 				return new \WP_Error( 'backup_maintenance_active', __( 'WordPressまたは別の処理がメンテナンス中のため、バックアップを開始できません。', 'so-short-code' ) );
+			}
+			$stale_handle = fopen( $file, 'rb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+			if ( false === $stale_handle || ! flock( $stale_handle, LOCK_EX | LOCK_NB ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_flock
+				if ( is_resource( $stale_handle ) ) {
+					fclose( $stale_handle );
+				}
+				return new \WP_Error( 'backup_maintenance_active', __( 'WordPressまたは別の処理がメンテナンス中のため、バックアップを開始できません。', 'so-short-code' ) );
+			}
+			$locked_contents = fread( $stale_handle, 256 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread
+			$locked_stat     = fstat( $stale_handle );
+			if ( ! is_string( $locked_contents ) || false === strpos( $locked_contents, 'Created temporarily by Shonan Online monthly backup.' ) || false === $locked_stat || $locked_stat['mtime'] >= time() - 15 * MINUTE_IN_SECONDS ) {
+				fclose( $stale_handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+				return new \WP_Error( 'backup_maintenance_active', __( 'WordPressまたは別の処理がメンテナンス中のため、バックアップを開始できません。', 'so-short-code' ) );
+			}
+			$removed = wp_delete_file( $file );
+			fclose( $stale_handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+			if ( ! $removed || file_exists( $file ) ) {
+				return new \WP_Error( 'backup_maintenance_failed', __( '古いメンテナンスファイルを削除できませんでした。', 'so-short-code' ) );
 			}
 		}
 		// The live process owns a file lock even while ZipArchive::close() blocks.
@@ -137,8 +154,8 @@ PHP;
 		}
 
 		$now       = current_datetime();
-		$token     = substr( hash( 'sha256', wp_generate_password( 32, true, true ) . microtime( true ) ), 0, 8 );
-		$file_name = 'sosc-' . $now->format( 'Ymd-His' ) . '.zip';
+		$token     = bin2hex( random_bytes( 8 ) );
+		$file_name = 'sosc-' . $now->format( 'Ymd-His' ) . '-' . $token . '.zip';
 		$partial   = $directory . '/.' . $file_name . '.partial';
 		$protected = $directory . '/.' . $file_name . '.protected.php';
 		$final     = $directory . '/' . $file_name . '.php';
@@ -253,7 +270,7 @@ PHP;
 			return $protection_result;
 		}
 		self::remove_file( $partial );
-		if ( ! rename( $protected, $final ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename
+		if ( file_exists( $final ) || ! rename( $protected, $final ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename
 			self::remove_file( $protected );
 			return new \WP_Error( 'backup_finalize_failed', __( 'バックアップファイルを確定できません。', 'so-short-code' ) );
 		}
@@ -383,7 +400,7 @@ PHP;
 	}
 
 	public static function is_backup_file_name( $file_name ) {
-		return 1 === preg_match( '/^(?:sosc-[0-9]{8}-[0-9]{6}|shonan-online-backup-[0-9]{8}_[0-9]{6}-[a-f0-9]{8})\.zip\.php$/', (string) $file_name );
+		return 1 === preg_match( '/^(?:sosc-[0-9]{8}-[0-9]{6}(?:-[a-f0-9]{16})?|shonan-online-backup-[0-9]{8}_[0-9]{6}-[a-f0-9]{8})\.zip\.php$/', (string) $file_name );
 	}
 
 	private static function prepare_storage( $directory ) {
@@ -401,8 +418,14 @@ PHP;
 			$directory . '/index.php' => "<?php\n// Silence is golden.\n",
 		);
 		foreach ( $protections as $path => $contents ) {
+			if ( is_link( $path ) ) {
+				return new \WP_Error( 'backup_protection_invalid', __( 'バックアップ保存先の保護ファイルが変更されています。内容を確認するまでバックアップを中止します。', 'so-short-code' ) );
+			}
 			if ( ! file_exists( $path ) && false === file_put_contents( $path, $contents, LOCK_EX ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
 				return new \WP_Error( 'backup_protection_failed', __( 'バックアップ保存先を保護できません。', 'so-short-code' ) );
+			}
+			if ( is_link( $path ) || ! is_file( $path ) || $contents !== file_get_contents( $path ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+				return new \WP_Error( 'backup_protection_invalid', __( 'バックアップ保存先の保護ファイルが変更されています。内容を確認するまでバックアップを中止します。', 'so-short-code' ) );
 			}
 		}
 		return true;

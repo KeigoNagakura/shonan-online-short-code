@@ -14,17 +14,11 @@ $(function () {
         // 配送・支払い設定画面設定
         // ============================
         const deliveryMethodSelect = $('#delivery_method_select');
-        // 配送方法に「サービス商品」が存在するか確認
-        const serviceOption = deliveryMethodSelect.find('option').filter(function () {
-            return $.trim($(this).text()) === 'サービス商品';
+        const deliveryOptions = deliveryMethodSelect.find('option:enabled').filter(function () {
+            return this.value !== '';
         });
-        const hasServiceItemShop = serviceOption.length > 0;
-        // 配送方法に「店頭受け取り」が存在するか確認
-        const hasPickUpInShop = deliveryMethodSelect.find('option').filter(function () {
-            return $.trim($(this).text()) === '店頭受け取り';
-        }).length > 0;
-        // 「サービス商品」が無い、または「店頭受け取り」がある場合は処理しない
-        if (!hasServiceItemShop || hasPickUpInShop) {
+        // 他の配送方法が選べる注文では、Welcartの選択欄をそのまま使う。
+        if (deliveryOptions.length !== 1 || $.trim(deliveryOptions.text()) !== 'サービス商品') {
             return;
         }
         // ============================
@@ -32,7 +26,7 @@ $(function () {
         // ============================
         // 配送方法をサービス商品に変更
         deliveryMethodSelect
-            .val(serviceOption.val())
+            .val(deliveryOptions.val())
             .trigger('change');
         // 配送先非表示
         const deliverySend = $('#delivery_flag1').closest('tr');

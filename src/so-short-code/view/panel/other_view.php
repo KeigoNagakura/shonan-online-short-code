@@ -31,6 +31,10 @@ $packingFeatureIsCheckVal = sosc_get_value('packing_feature_is_check', '0');
 // 月次バックアップ機能
 $monthlyBackupIsCheckVal = sosc_get_value('monthly_backup_is_check', '0');
 $monthlyBackupPasswordIsSet = \ShonanOnline\ShortCode\Backup\Manager::has_encryption_password();
+$storedDocumentStampId = (int) get_option('sosc_document_stamp_id', 0);
+$documentStampMissing = $storedDocumentStampId > 0 && !\ShonanOnline\ShortCode\Documents\Download::stamp_path($storedDocumentStampId);
+$documentStampId = $documentStampMissing ? 0 : $storedDocumentStampId;
+$documentStampUrl = $documentStampId ? wp_get_attachment_image_url($documentStampId, 'thumbnail') : false;
 ?>
 
 <div>
@@ -38,6 +42,7 @@ $monthlyBackupPasswordIsSet = \ShonanOnline\ShortCode\Backup\Manager::has_encryp
         <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>">
             <input type="hidden" name="action" value="sosc_save_settings">
             <?php wp_nonce_field('sosc_save_settings', 'sosc_nonce'); ?>
+            <p><a href="#sosc_document_stamp_row">帳票用ハンコ設定へ移動</a></p>
             <table class="table table-striped fs-7 sosc-settings-table">
                 <thead>
                     <tr>
@@ -247,7 +252,7 @@ $monthlyBackupPasswordIsSet = \ShonanOnline\ShortCode\Backup\Manager::has_encryp
 									</button>
 								</div>
 								<small id='monthly_backup_password_help' class='form-text text-muted'>
-									<?php echo esc_html($monthlyBackupPasswordIsSet ? '設定済みです。空欄のまま保存しても現在のパスワードを維持します。変更する場合は12文字以上128文字以下で入力してください。' : '暗号化する場合は12文字以上128文字以下で入力してください。'); ?>
+									<?php echo esc_html($monthlyBackupPasswordIsSet ? '設定済み。変更時のみ入力（12～128文字）。' : '暗号化する場合のみ入力（12～128文字）。'); ?>
 								</small>
 								<?php if ($monthlyBackupPasswordIsSet) : ?>
 									<label class='form-check mt-2'><input class='form-check-input' type='checkbox' name='monthly_backup_password_remove' value='1'> 保存済み暗号化パスワードを解除する</label>
@@ -255,14 +260,19 @@ $monthlyBackupPasswordIsSet = \ShonanOnline\ShortCode\Backup\Manager::has_encryp
 							</div>
 							<p id='monthly_backup_encryption_unavailable' class='mt-2 mb-0 text-muted' <?php echo '1' === $monthlyBackupIsCheckVal && ! $monthlyBackupEncryptionAvailable ? '' : 'hidden'; ?>>このサーバーでは暗号化ZIPを利用できないため、暗号化なしでバックアップします。</p>
 						</td>
-						<td>
-							毎月末日の午前3時以降に、WordPressファイルとDBをZIPで保存します。<br>
-							パスワードを入力するとAES-256暗号化を必須にし、非対応サーバーでは平文ZIPを作らずバックアップを中止します。<br>
-							保存済みパスワードがある場合、空欄のまま保存しても暗号化設定を維持します。<br>
-							成功したバックアップを6世代保持します。
-						</td>
+						<td>月末に実行します。設定と動作の詳細は<a href="<?php echo esc_url(admin_url('admin.php?page=sosc_manual&topic=backup')); ?>">月次バックアップのマニュアル</a>をご覧ください。</td>
                     </tr>
                     <!-- ================================================================== -->
+                    <tr id="sosc_document_stamp_row">
+                        <td>帳票用ハンコ</td>
+                        <td>
+                            <input type="hidden" id="sosc_document_stamp_id" name="sosc_document_stamp_id" value="<?php echo esc_attr($documentStampId); ?>">
+                            <img id="sosc_document_stamp_preview" src="<?php echo esc_url($documentStampUrl ?: ''); ?>" alt="設定中のハンコ" style="max-width:100px;max-height:100px;<?php echo $documentStampUrl ? '' : 'display:none;'; ?>">
+                            <div><button type="button" class="button" id="sosc_document_stamp_select">画像を選択</button> <button type="button" class="button" id="sosc_document_stamp_clear">解除</button></div>
+                            <?php if ($documentStampMissing) : ?><p class="description">設定済みの画像が見つかりません。保存するとハンコ設定を解除します。</p><?php endif; ?>
+                        </td>
+                        <td>メディアライブラリの2MB以下・縦横1～2000pxのPNGまたはJPEG画像を、見積書・請求書・納品書・領収書に表示します。画像URLを知る人は元画像も閲覧できます。</td>
+                    </tr>
                 </tbody>
             </table>
             <input type="submit" class="btn btn-primary" value="保存" />
@@ -304,6 +314,23 @@ $monthlyBackupPasswordIsSet = \ShonanOnline\ShortCode\Backup\Manager::has_encryp
 </style>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
+	const stampSelect = document.getElementById('sosc_document_stamp_select');
+	const stampClear = document.getElementById('sosc_document_stamp_clear');
+	const stampId = document.getElementById('sosc_document_stamp_id');
+	const stampPreview = document.getElementById('sosc_document_stamp_preview');
+	if (stampSelect && stampClear && stampId && stampPreview && window.wp && wp.media) {
+		stampSelect.addEventListener('click', function () {
+			const frame = wp.media({title: '帳票用ハンコを選択', library: {type: 'image'}, multiple: false});
+			frame.on('select', function () {
+				const item = frame.state().get('selection').first().toJSON();
+				stampId.value = item.id;
+				stampPreview.src = item.sizes && item.sizes.thumbnail ? item.sizes.thumbnail.url : item.url;
+				stampPreview.style.display = '';
+			});
+			frame.open();
+		});
+		stampClear.addEventListener('click', function () { stampId.value = '0'; stampPreview.removeAttribute('src'); stampPreview.style.display = 'none'; });
+	}
 	const enabled = document.getElementById('monthly_backup_is_check');
 	const wrap = document.getElementById('monthly_backup_password_wrap');
 	const password = document.getElementById('monthly_backup_password');

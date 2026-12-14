@@ -26,6 +26,23 @@ function sosc_get_value( $param_name, $default = null ) {
 	return ( null === $val ) ? $default : $val;
 }
 
+/** Read a fixed group of settings with one query. Later duplicate rows win. */
+function sosc_get_values( $param_names ) {
+	global $wpdb;
+	$names = array_values( array_unique( array_filter( array_map( 'sanitize_key', (array) $param_names ) ) ) );
+	if ( ! $names ) {
+		return array();
+	}
+	$table = $wpdb->prefix . 'so_short_code';
+	$placeholders = implode( ', ', array_fill( 0, count( $names ), '%s' ) );
+	$rows = $wpdb->get_results( $wpdb->prepare( "SELECT param_name, param_value FROM {$table} WHERE param_name IN ({$placeholders}) ORDER BY id ASC", $names ), ARRAY_A );
+	$values = array();
+	foreach ( (array) $rows as $row ) {
+		$values[ $row['param_name'] ] = $row['param_value'];
+	}
+	return $values;
+}
+
 /**
  * upsert処理
  * ※あれば更新・なければ追加
