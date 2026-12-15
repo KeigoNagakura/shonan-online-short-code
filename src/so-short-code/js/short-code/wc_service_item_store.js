@@ -39,21 +39,20 @@ $(function () {
         // 到着希望時間非表示
         $('#delivery_time_select').closest('tr').hide();
         // 支払方法の代引きを非表示にする
-        $('input[name="offer[payment_name]"]').each(function () {
-            const paymentInput = $(this);
-            const paymentName = $.trim(paymentInput.val());
-            if (paymentName === '代引き') {
-                const paymentDt = paymentInput.closest('dt');
-                paymentDt.hide();
-                paymentDt.next('dd').hide();
-                // 代引きが選択済みなら解除
-                paymentInput.prop('checked', false);
-            }
+        const payments = $('input[name="offer[payment_name]"]');
+        const codPayments = payments.filter(function () {
+            const type = this.getAttribute('data-sosc-payment-type');
+            return type === 'cod' || (type === null && $.trim(this.value) === '代引き');
+        });
+        codPayments.prop('checked', false).each(function () {
+            const row = $(this).closest('dt');
+            row.hide();
+            row.next('dd').hide();
         });
 
         // 選択済みの有効な支払方法を保持し、必要な場合だけ代替を選ぶ。
-        const availablePayments = $('input[name="offer[payment_name]"]').filter(function () {
-            return !this.disabled && $.trim(this.value) !== '代引き' && $(this).closest('dt').is(':visible');
+        const availablePayments = payments.not(codPayments).filter(function () {
+            return !this.disabled && $(this).closest('dt').is(':visible');
         });
         if (!availablePayments.filter(':checked').length) {
             availablePayments.first().trigger('click');

@@ -65,7 +65,16 @@ $(function () {
             // =================================================
             function syncDeliveryDateOptions() {
                 const isStorePickup = $.trim($(deliveryMethodSelectClass + ' option:selected').text()) === targetText;
+                const payments = $('input[name="offer[payment_name]"]');
+                const codPayments = payments.filter(function () {
+                    const type = this.getAttribute('data-sosc-payment-type');
+                    return type === 'cod' || (type === null && $.trim(this.value) === '代引き');
+                });
                 deliveryInfoEle.toggleClass('sosc-pickup-selected', isStorePickup);
+                codPayments.each(function () {
+                    const row = $(this).closest('dt');
+                    row.add(row.next('dd')).toggleClass('sosc-pickup-cod-hidden', isStorePickup);
+                });
                 if (isStorePickup) {
                     // 店頭受け取りを選択
                     deliveryDateSelectEle.closest('tr').children('th').text('お受け取り希望日');
@@ -79,22 +88,13 @@ $(function () {
                         $first.remove();
                     }
                     // 支払方法の代引きを非表示にする
-                    let paymentDt = '';
-                    $('input[name="offer[payment_name]"]').each(function () {
-                        if ($.trim($(this).val()) === '代引き') {
-                            const wasChecked = this.checked;
-                            $(this).prop('checked', false);
-                            paymentDt = $(this).closest('dt');
-                            paymentDt.hide();
-                            paymentDt.next('dd').hide();
-                            // 非表示以外の先頭を選択
-                            if (wasChecked) {
-                                $('input[name="offer[payment_name]"]').filter(function () {
-                                    return this.value !== '代引き' && !this.disabled && $(this).closest('dt').is(':visible');
-                                }).first().trigger('click');
-                            }
-                        }
-                    });
+                    const wasCodSelected = codPayments.is(':checked');
+                    codPayments.prop('checked', false);
+                    if (wasCodSelected) {
+                        payments.not(codPayments).filter(function () {
+                            return !this.disabled && $(this).closest('dt').is(':visible');
+                        }).first().trigger('click');
+                    }
                 } else {
                     // それ以外を選択
                     deliveryDateSelectEle.closest('tr').children('th').text('到着希望日');
@@ -107,15 +107,6 @@ $(function () {
                     } else {
                         $('#delivery_table').hide();
                     }
-                    // 支払方法の代引きを表示にする
-                    let paymentDt = '';
-                    $('input[name="offer[payment_name]"]').each(function () {
-                        if ($.trim($(this).val()) === '代引き') {
-                            paymentDt = $(this).closest('dt');
-                            paymentDt.show();
-                            paymentDt.next('dd').show();
-                        }
-                    });
                 }
             }
             syncDeliveryDateOptions();

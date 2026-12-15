@@ -10,7 +10,9 @@ define( 'USCES_CART_NUMBER', '42' );
 function add_action( $hook, $callback, $priority = 10 ) {
 	$GLOBALS['hooks'][ $hook ][ $priority ][] = $callback;
 }
-function add_filter( ...$args ) {}
+function add_filter( $hook, $callback, $priority = 10, $accepted_args = 1 ) {
+	$GLOBALS['test_filters'][ $hook ][] = array( $callback, $priority, $accepted_args );
+}
 function apply_filters( $hook, $value ) { return $value; }
 function did_action( $hook ) { return 0; }
 function is_singular() { return false; }
@@ -40,6 +42,7 @@ $cases = array(
 
 foreach ( $cases as $label => list( $page_id, $welcart, $settings, $expected ) ) {
 	$assets = array();
+	unset( $test_filters['usces_filter_the_payment_method_row'] );
 	foreach ( $hooks['wp_enqueue_scripts'] as $callbacks ) {
 		foreach ( $callbacks as $callback ) {
 			$callback();
@@ -47,6 +50,9 @@ foreach ( $cases as $label => list( $page_id, $welcart, $settings, $expected ) )
 	}
 	if ( $assets !== $expected ) {
 		throw new RuntimeException( $label . ' assets: ' . implode( ', ', $assets ) );
+	}
+	if ( (bool) $expected !== isset( $test_filters['usces_filter_the_payment_method_row'] ) ) {
+		throw new RuntimeException( $label . ' registered an incorrect payment markup scope.' );
 	}
 }
 
@@ -63,3 +69,11 @@ if ( array_intersect( $hooks['wp_footer'][10], $legacy_callbacks ) ) {
 }
 
 echo "Front-end feature boundaries: 8 cases passed.\n";
+
+$row = '<dt><label><input name="offer[payment_name]" type="radio" value="店舗独自名">店舗独自名</label></dt>';
+if ( false === strpos( sosc_mark_welcart_payment_type( $row, 1, array( 'settlement' => 'COD' ) ), 'data-sosc-payment-type="cod"' )
+	|| false === strpos( sosc_mark_welcart_payment_type( $row, 1, array( 'settlement' => 'transferAdvance' ) ), 'data-sosc-payment-type="other"' )
+	|| $row !== sosc_mark_welcart_payment_type( $row, 1, array() ) ) {
+	throw new RuntimeException( 'Welcart payment metadata was not marked correctly.' );
+}
+echo "Welcart payment type markup: 3 cases passed.\n";

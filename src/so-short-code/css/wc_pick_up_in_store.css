@@ -1,5 +1,6 @@
 /* Welcartの表・色を保ち、店頭受け取りを選べる配送画面だけ読みやすくする。 */
-#delivery-info.sosc-pickup-selected #delivery_time_limit_message {
+#delivery-info.sosc-pickup-selected #delivery_time_limit_message,
+#delivery-info.sosc-pickup-selected .sosc-pickup-cod-hidden {
     display: none;
 }
 
