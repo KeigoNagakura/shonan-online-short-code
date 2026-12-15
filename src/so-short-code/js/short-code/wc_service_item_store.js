@@ -56,21 +56,19 @@ $(function () {
             return !this.disabled && $.trim(this.value) !== '代引き' && $(this).closest('dt').is(':visible');
         });
         if (!availablePayments.filter(':checked').length) {
-            availablePayments.first().prop('checked', true).trigger('change');
+            availablePayments.first().trigger('click');
         }
-        // オプション項目を一旦すべて非表示
-        const customOrderFields = $('input[name^="custom_order["], select[name^="custom_order["], textarea[name^="custom_order["]');
-        customOrderFields
-            .prop('disabled', true)
+        // Welcartが必須とする注文項目と、サービス商品のLINE名は入力できるようにする。
+        const customOrderFieldSelector = 'input[name^="custom_order["], select[name^="custom_order["], textarea[name^="custom_order["]';
+        const optionalRows = $(customOrderFieldSelector)
             .closest('tr')
-            .attr('aria-hidden', 'true')
-            .hide();
-        // ライン名だけ表示
-        $('input[name="custom_order[service_item_line]"], select[name="custom_order[service_item_line]"], textarea[name="custom_order[service_item_line]"]')
-            .prop('disabled', false)
-            .closest('tr')
-            .removeAttr('aria-hidden')
-            .show();
+            .filter(function () {
+                const row = $(this);
+                return !row.children('th').children('em').length &&
+                    !row.find('[name="custom_order[service_item_line]"], [name="custom_order[service_item_line][]"], :input[required]').length;
+            });
+        optionalRows.attr('aria-hidden', 'true').hide();
+        optionalRows.find(customOrderFieldSelector).prop('disabled', true);
     } else if (infoConfirmEle.length > 0) {
         // ============================
         // 内容確認画面設定

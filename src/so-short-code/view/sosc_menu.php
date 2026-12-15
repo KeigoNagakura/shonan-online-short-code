@@ -4,7 +4,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 $sosc_requested_tab  = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : 'shortcodes';
 $sosc_backup_enabled = \ShonanOnline\ShortCode\Backup\Plugin::enabled();
-$sosc_allowed_tabs   = array( 'shortcodes', 'welcart', 'other' );
+$sosc_welcart_available = sosc_welcart_is_available();
+$sosc_allowed_tabs   = array( 'shortcodes', 'other' );
+if ( $sosc_welcart_available ) {
+	$sosc_allowed_tabs[] = 'welcart';
+}
 if ( $sosc_backup_enabled ) {
 	$sosc_allowed_tabs[] = 'backup';
 }
@@ -31,6 +35,7 @@ $sosc_active_tab = in_array( $sosc_requested_tab, $sosc_allowed_tabs, true ) ? $
 				ショートコード
 			</button>
 		</li>
+		<?php if ( $sosc_welcart_available ) : ?>
 		<li class="nav-item" role="presentation">
 			<button class="nav-link <?php echo esc_attr( 'welcart' === $sosc_active_tab ? 'active' : '' ); ?>" id="panel-tab2" data-sosc-tab-key="welcart"
 				data-sosc-tab-target="tab-pane2"
@@ -38,6 +43,7 @@ $sosc_active_tab = in_array( $sosc_requested_tab, $sosc_allowed_tabs, true ) ? $
 				Welcart用ショートコード
 			</button>
 		</li>
+		<?php endif; ?>
 		<li class="nav-item" role="presentation">
 			<button class="nav-link <?php echo esc_attr( 'other' === $sosc_active_tab ? 'active' : '' ); ?>" id="panel-tab4" data-sosc-tab-key="other"
 				data-sosc-tab-target="tab-pane4"
@@ -58,9 +64,11 @@ $sosc_active_tab = in_array( $sosc_requested_tab, $sosc_allowed_tabs, true ) ? $
 		<div class="tab-pane sosc-tab-pane fade <?php echo esc_attr( 'shortcodes' === $sosc_active_tab ? 'show active' : '' ); ?>" id="tab-pane1" role="tabpanel" aria-labelledby="panel-tab1">
 			<?php require_once __DIR__ . '/panel/short_code_view.php'; ?>
 		</div>
+		<?php if ( $sosc_welcart_available ) : ?>
 		<div class="tab-pane sosc-tab-pane fade <?php echo esc_attr( 'welcart' === $sosc_active_tab ? 'show active' : '' ); ?>" id="tab-pane2" role="tabpanel" aria-labelledby="panel-tab2">
 			<?php require_once __DIR__ . '/panel/short_code_wc_view.php'; ?>
 		</div>
+		<?php endif; ?>
 		<div class="tab-pane sosc-tab-pane fade <?php echo esc_attr( 'other' === $sosc_active_tab ? 'show active' : '' ); ?>" id="tab-pane4" role="tabpanel" aria-labelledby="panel-tab4">
 			<?php require_once __DIR__ . '/panel/other_view.php'; ?>
 		</div>

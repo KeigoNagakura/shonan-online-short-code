@@ -53,6 +53,12 @@ final class Plugin {
 	}
 
 	public static function schedule() {
+		if ( ! Maintenance::available() ) {
+			if ( wp_next_scheduled( self::DAILY_HOOK ) ) {
+				wp_clear_scheduled_hook( self::DAILY_HOOK );
+			}
+			return;
+		}
 		if ( ! wp_next_scheduled( self::DAILY_HOOK ) ) {
 			$result = wp_schedule_event( time() + HOUR_IN_SECONDS, 'daily', self::DAILY_HOOK, array(), true );
 			if ( is_wp_error( $result ) || ! $result ) {

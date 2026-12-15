@@ -1,4 +1,8 @@
 /* Welcartの表・色を保ち、店頭受け取りを選べる配送画面だけ読みやすくする。 */
+#delivery-info.sosc-pickup-selected #delivery_time_limit_message {
+    display: none;
+}
+
 #delivery-info.sosc-pickup-layout .customer_form {
     font-size: 14px;
     line-height: 1.5;
