@@ -41,6 +41,7 @@ $(function () {
             const customerAddress = deliveryInfoEle.find('#delivery_flag1:enabled');
             const alternateAddress = deliveryInfoEle.find('#delivery_flag2:enabled');
             let restoreAlternateAddress = null;
+            let removedNoPreference = null;
             const paymentInput = $('input[name="offer[payment_name]"]').first();
             const paymentBlock = paymentInput.closest('table').length ? paymentInput.closest('table') : paymentInput.closest('dl');
             if (destinationTable.length && deliveryTable.length && paymentBlock.length &&
@@ -68,6 +69,30 @@ $(function () {
             // =================================================
             function syncDeliveryDateOptions() {
                 const isStorePickup = $.trim($(deliveryMethodSelectClass + ' option:selected').text()) === targetText;
+                const dateSelect = document.getElementById(deliveryDateSelectIdName);
+                if (removedNoPreference && removedNoPreference.next.parentNode !== dateSelect) {
+                    // Welcart supplied a new list. Its options take precedence over the old list.
+                    removedNoPreference = null;
+                }
+                if (dateSelect) {
+                    const first = dateSelect.options[0];
+                    if (isStorePickup && first && $.trim(first.text) === '指定しない') {
+                        const next = Array.from(dateSelect.options).slice(1).find(option => !option.disabled && option.value !== '');
+                        if (next) {
+                            removedNoPreference = {option: first, next: first.nextElementSibling, selected: first.selected};
+                            first.remove();
+                        }
+                    } else if (!isStorePickup && removedNoPreference) {
+                        const {option, next, selected} = removedNoPreference;
+                        removedNoPreference = null;
+                        if (!first || $.trim(first.text) !== '指定しない') {
+                            dateSelect.insertBefore(option, next);
+                            if (selected) {
+                                option.selected = true;
+                            }
+                        }
+                    }
+                }
                 const payments = $('input[name="offer[payment_name]"]');
                 const codPayments = payments.filter(function () {
                     const type = this.getAttribute('data-sosc-payment-type');
@@ -92,11 +117,6 @@ $(function () {
                         }
                         deliveryTable.hide();
                         destinationTable.hide();
-                    }
-                    // 到着希望日から「指定しない」を非表示にする
-                    let $first = $('#' + deliveryDateSelectIdName + ' option:first');
-                    if ($first.length && $.trim($first.text()) === '指定しない') {
-                        $first.remove();
                     }
                     // 支払方法の代引きを非表示にする
                     const wasCodSelected = codPayments.is(':checked');
