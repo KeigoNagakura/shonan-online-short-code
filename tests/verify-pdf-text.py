@@ -6,6 +6,20 @@ import zlib
 from pathlib import Path
 
 
+def decode_literal(value: bytes) -> bytes:
+    controls = {b"n": b"\n", b"r": b"\r", b"t": b"\t", b"b": b"\b", b"f": b"\f"}
+
+    def unescape(match: re.Match[bytes]) -> bytes:
+        token = match.group(1)
+        if token[:1] in b"01234567":
+            return bytes((int(token, 8) & 0xFF,))
+        if token in (b"\n", b"\r", b"\r\n"):
+            return b""
+        return controls.get(token, token)
+
+    return re.sub(rb"\\([0-7]{1,3}|\r\n|[\s\S])", unescape, value)
+
+
 def extract(path: Path) -> str:
     pdf = path.read_bytes()
     fragments = []
@@ -21,7 +35,7 @@ def extract(path: Path) -> str:
             continue
         for match in re.finditer(rb"\[((?:\\.|[^]])*)\]\s*TJ", data, re.DOTALL):
             for value in re.finditer(rb"\(((?:\\.|[^)])*)\)", match.group(1), re.DOTALL):
-                encoded = re.sub(rb"\\([()\\])", rb"\1", value.group(1))
+                encoded = decode_literal(value.group(1))
                 if len(encoded) % 2:
                     continue
                 try:
@@ -31,12 +45,108 @@ def extract(path: Path) -> str:
     return "\n".join(fragments)
 
 
-for filename in sys.argv[1:]:
+def text_positions(path: Path):
+    pdf = path.read_bytes()
+    for stream in re.finditer(rb"(?<!end)stream\r?\n", pdf):
+        end = pdf.find(b"endstream", stream.end())
+        if end < 0:
+            continue
+        try:
+            data = zlib.decompress(pdf[stream.end() : end].rstrip(b"\r\n"))
+        except zlib.error:
+            continue
+        for match in re.finditer(rb"([-\d.]+) ([-\d.]+) Td \[\(((?:\\.|[^)])*)\)\]\s*TJ", data):
+            try:
+                label = decode_literal(match[3]).decode("utf-16-be")
+            except UnicodeDecodeError:
+                continue
+            yield float(match[1]), float(match[2]), label
+
+
+def verify_layout(path: Path, content: str) -> None:
+    expected = {
+        "delivery": ("納品書", "テスト受取人 様", "251-0052 配送先専用住所"),
+        "delivery_separate": ("納品書", "テスト購入者 様", "配送先\nテスト受取人 様\n251-0052 配送先専用住所"),
+        "delivery_international": ("納品書", "Alex Taylor", "12 Sample Street Test City A1A 1A1 Canada"),
+        "long": ("LINE001", "LINE150"),
+        "blank_lines": ("商品メッセージ：一行目\n二行目\n三行目",),
+        "nested": ("配送メモ：通常, 追加, 最終",),
+        "inclusive": ("内消費税\n100\n合計\n1,100", "10%対象 1,100（消費税 100）"),
+        "many": ("検証明細001", "検証明細081", "内消費税\n8,100\n合計\n89,100"),
+        "adjusted_tax": ("値引き・調整\n-200", "消費税\n80\n合計\n880", "税率別内訳は、注文時の金額と照合できなかったため表示していません。"),
+        "legacy_condition": ("内消費税\n100\n合計\n1,100", "10%対象 1,100（消費税 100）"),
+        "legacy_rate": ("合計\n1,100", "税率別内訳は、注文時の金額と照合できなかったため表示していません。"),
+        "partial_details": ("商品小計\n2,200", "合計\n2,200", "明細合計 1,100 と注文記録の商品小計が一致していません。"),
+        "tax_snapshot": ("軽減税率対象", "内消費税\n80\n合計\n1,080", "8%対象 1,080（消費税 80）"),
+        "tax_snapshot_missing": ("合計\n1,080", "税率別内訳は、注文時の金額と照合できなかったため表示していません。"),
+        "tax_snapshot_conflict": ("合計\n1,080", "税率別内訳は、注文時の金額と照合できなかったため表示していません。"),
+    }[path.stem]
+    if any(term not in content for term in expected):
+        raise SystemExit(f"{path.name}: expected printable text not found")
+    if path.stem == "delivery" and "購入者専用住所" in content:
+        raise SystemExit(f"{path.name}: shipping recipient was replaced with the buyer")
+    if path.stem == "delivery_international" and "-- Select --" in content:
+        raise SystemExit(f"{path.name}: a placeholder was printed as part of the address")
+    if path.stem in ("adjusted_tax", "legacy_rate", "tax_snapshot_missing", "tax_snapshot_conflict") and re.search(r"\d+%対象|内消費税", content):
+        raise SystemExit(f"{path.name}: incompatible tax breakdown was printed")
+    if path.stem == "partial_details" and ("10%対象" in content or "内消費税" in content):
+        raise SystemExit(f"{path.name}: tax breakdown from incomplete details was printed")
+    if path.stem == "adjusted_tax" and "明細合計" in content:
+        raise SystemExit(f"{path.name}: order adjustments incorrectly reported as missing details")
+
+    positions = list(text_positions(path))
+    if path.stem == "long":
+        markers = [(y, marker) for _, y, label in positions for marker in re.findall(r"LINE\d{3}", label)]
+        expected_markers = [f"LINE{index:03d}" for index in range(1, 151)]
+        if [marker for _, marker in markers] != expected_markers or not all(45 < y < 796 for y, _ in markers):
+            raise SystemExit(f"{path.name}: long option includes missing, duplicate or off-page lines")
+    if path.stem == "many":
+        names = [(y, label) for _, y, label in positions if label.startswith("検証明細")]
+        if [label for _, label in names] != [f"検証明細{n:03d}" for n in range(1, 82)] or not all(45 < y < 796 for y, _ in names):
+            raise SystemExit(f"{path.name}: detail rows are missing, duplicated, or outside the printable area")
+    if path.stem == "inclusive":
+        headings = {label: x for x, _, label in positions if label in ("数量", "単価", "金額")}
+        detail_y = next(y for _, y, label in positions if label == "検証用標準明細")
+        amounts = [x for x, y, label in positions if y == detail_y and label in ("1", "1,100")]
+        if len(amounts) != 3 or not (headings["数量"] <= amounts[0] < headings["単価"] <= amounts[1] < headings["金額"] <= amounts[2]):
+            raise SystemExit(f"{path.name}: quantity, unit price or amount is outside its labeled column")
+
+
+custom_template = "--custom" in sys.argv
+layout = "--layout" in sys.argv
+for filename in (arg for arg in sys.argv[1:] if arg not in ("--custom", "--layout")):
     path = Path(filename)
     raw = path.read_bytes()
     content = extract(path)
-    title = "領収書" if "receipt" in path.name else "請求書"
-    if "reduced" in path.name:
+    if layout:
+        if not raw.startswith(b"%PDF-") or not raw.rstrip().endswith(b"%%EOF"):
+            raise SystemExit(f"{path.name}: invalid PDF")
+        verify_layout(path, content)
+        print(f"{path.name}: layout and printed values verified")
+        continue
+    title = next(
+        (label for kind, label in (("receipt", "領収書"), ("mitumori", "見積書"), ("nohin", "納品書")) if kind in path.name),
+        "請求書",
+    )
+    if custom_template:
+        row_count = 81 if "multiple" in path.name else 1
+        rate = 8 if "reduced" in path.name else 10
+        subtotal = 1000 * row_count
+        tax = 10 * rate * row_count
+        expected = (
+            title,
+            "帳票テスト商品",
+            "TEST-DOC-001",
+            f"{rate}%対象",
+            f"消費税\n{tax:,}\n合計\n{subtotal + tax:,}",
+        )
+        if rate == 8:
+            expected += ("軽減税率対象",)
+        if row_count == 81:
+            names = [line for line in content.splitlines() if line.startswith("帳票テスト商品")]
+            if names != ["帳票テスト商品"] + [f"帳票テスト商品{i}" for i in range(1, 81)]:
+                raise SystemExit(f"{path.name}: item order, count or uniqueness is incorrect")
+    elif "reduced" in path.name:
         expected = (title, "帳票テスト商品", "TEST-DOC-001", "8％対象", "8％消費税", "1,000", "80\n1,080")
         if title == "領収書":
             expected += ("¥1,080-",)

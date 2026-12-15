@@ -27,7 +27,7 @@ final class Download {
 		global $wpdb;
 		$wpdb->query(
 			$wpdb->prepare(
-				"DELETE counter, expiry FROM {$wpdb->options} counter INNER JOIN {$wpdb->options} expiry ON counter.option_name = REPLACE(expiry.option_name, '_transient_timeout_', '_transient_') WHERE expiry.option_name LIKE %s AND CAST(expiry.option_value AS UNSIGNED) < %d",
+				"DELETE counter, expiry FROM {$wpdb->options} expiry LEFT JOIN {$wpdb->options} counter ON counter.option_name = REPLACE(expiry.option_name, '_transient_timeout_', '_transient_') WHERE expiry.option_name LIKE %s AND CAST(expiry.option_value AS UNSIGNED) < %d",
 				$wpdb->esc_like( '_transient_timeout_sosc_doc_' ) . '%',
 				time()
 			)
@@ -69,6 +69,9 @@ final class Download {
 		if ( ! self::available() ) {
 			return '<p>' . esc_html__( '現在、帳票のダウンロードは利用できません。', 'so-short-code' ) . '</p>';
 		}
+		$form_id = wp_unique_id( 'sosc-wc-documents-' );
+		$help_id = $form_id . '-recipient-help';
+		$type_id = $form_id . '-type';
 		ob_start();
 		?>
 		<div class="sosc-bs-scope">
@@ -76,12 +79,12 @@ final class Download {
 			<p class="mb-3"><?php esc_html_e( '注文・見積時のメールアドレスと、注文・見積のメールに記載された注文番号を入力してください。領収書は入金済みの注文のみ取得できます。', 'so-short-code' ); ?></p>
 			<div class="mb-3"><label class="form-label d-block"><?php esc_html_e( 'メールアドレス', 'so-short-code' ); ?><input class="form-control mt-2" type="email" name="sosc_email" maxlength="100" autocomplete="email" required></label></div>
 			<div class="mb-3"><label class="form-label d-block"><?php esc_html_e( '注文番号', 'so-short-code' ); ?><input class="form-control mt-2" type="text" name="sosc_order_number" maxlength="100" autocomplete="off" required></label></div>
-			<p class="mb-2" id="sosc_recipient_help"><?php esc_html_e( '宛名を変更する場合は入力してください。入力した項目だけを使い、両方空欄なら注文時の宛名を使います。', 'so-short-code' ); ?></p>
-			<div class="mb-3"><label class="form-label d-block"><?php esc_html_e( '会社・団体名（任意・30文字以内）', 'so-short-code' ); ?><input class="form-control mt-2" type="text" name="sosc_recipient_company" maxlength="30" autocomplete="off" aria-describedby="sosc_recipient_help"></label></div>
-			<div class="mb-3"><label class="form-label d-block"><?php esc_html_e( '名前（任意・30文字以内）', 'so-short-code' ); ?><input class="form-control mt-2" type="text" name="sosc_recipient_name" maxlength="30" autocomplete="off" aria-describedby="sosc_recipient_help"></label></div>
-			<div class="mb-3"><label class="form-label d-block" for="sosc_document"><?php esc_html_e( '帳票の種類', 'so-short-code' ); ?></label><select class="form-select mt-2" id="sosc_document" name="sosc_document" required><option value="" disabled selected><?php esc_html_e( '帳票を選択してください', 'so-short-code' ); ?></option><option value="mitumori"><?php esc_html_e( '見積書', 'so-short-code' ); ?></option><option value="bill"><?php esc_html_e( '請求書', 'so-short-code' ); ?></option><option value="nohin"><?php esc_html_e( '納品書', 'so-short-code' ); ?></option><option value="receipt"><?php esc_html_e( '領収書', 'so-short-code' ); ?></option></select></div>
+			<p class="mb-2" id="<?php echo esc_attr( $help_id ); ?>"><?php esc_html_e( '宛名を変更する場合は入力してください。入力した項目だけを使い、両方空欄なら注文時の宛名を使います。', 'so-short-code' ); ?></p>
+			<div class="mb-3"><label class="form-label d-block"><?php esc_html_e( '会社・団体名（任意・30文字以内）', 'so-short-code' ); ?><input class="form-control mt-2" type="text" name="sosc_recipient_company" maxlength="30" autocomplete="off" aria-describedby="<?php echo esc_attr( $help_id ); ?>"></label></div>
+			<div class="mb-3"><label class="form-label d-block"><?php esc_html_e( '名前（任意・30文字以内）', 'so-short-code' ); ?><input class="form-control mt-2" type="text" name="sosc_recipient_name" maxlength="30" autocomplete="off" aria-describedby="<?php echo esc_attr( $help_id ); ?>"></label></div>
+			<div class="mb-3"><label class="form-label d-block" for="<?php echo esc_attr( $type_id ); ?>"><?php esc_html_e( '帳票の種類', 'so-short-code' ); ?></label><select class="form-select mt-2" id="<?php echo esc_attr( $type_id ); ?>" name="sosc_document" required><option value="" disabled selected><?php esc_html_e( '帳票を選択してください', 'so-short-code' ); ?></option><option value="mitumori"><?php esc_html_e( '見積書', 'so-short-code' ); ?></option><option value="bill"><?php esc_html_e( '請求書', 'so-short-code' ); ?></option><option value="nohin"><?php esc_html_e( '納品書', 'so-short-code' ); ?></option><option value="receipt"><?php esc_html_e( '領収書', 'so-short-code' ); ?></option></select></div>
 			<input type="hidden" name="action" value="sosc_wc_documents">
-			<?php wp_nonce_field( 'sosc_wc_documents', 'sosc_nonce', false ); ?>
+			<input type="hidden" name="sosc_nonce" value="<?php echo esc_attr( wp_create_nonce( 'sosc_wc_documents' ) ); ?>">
 			<button class="btn btn-primary" type="submit"><?php esc_html_e( '選択した帳票をダウンロード', 'so-short-code' ); ?></button>
 		</form>
 		</div>
@@ -129,7 +132,7 @@ final class Download {
 		);
 		$match  = null;
 		foreach ( (array) $orders as $order ) {
-			if ( ! hash_equals( strtolower( $order['order_email'] ), strtolower( $email ) ) || ! hash_equals( (string) usces_get_deco_order_id( $order['ID'] ), $number ) ) {
+			if ( ! hash_equals( strtolower( $order['order_email'] ), strtolower( $email ) ) || ! self::matches_order_number( $order['ID'], $number ) ) {
 				continue;
 			}
 			if ( null !== $match ) {
@@ -140,6 +143,21 @@ final class Download {
 		return $match;
 	}
 
+	private static function matches_order_number( $order_id, $number ) {
+		global $usces;
+		$stored = $usces->get_order_meta_value( 'dec_order_id', $order_id );
+		if ( $stored ) {
+			return is_scalar( $stored ) && hash_equals( (string) $stored, $number );
+		}
+		$options = get_option( 'usces', array() );
+		$mode = $options['system']['dec_orderID_flag'] ?? null;
+		// Welcart generates a fresh random number when metadata is missing in random mode.
+		if ( ! in_array( $mode, array( 0, '0' ), true ) ) {
+			return false;
+		}
+		return hash_equals( (string) usces_get_deco_order_id( $order_id ), $number );
+	}
+
 	public static function allowed( $order, $type ) {
 		if ( ! is_array( $order ) || ! isset( $order['order_status'] ) || ! in_array( $type, array( 'mitumori', 'bill', 'nohin', 'receipt' ), true ) ) {
 			return false;
@@ -147,8 +165,8 @@ final class Download {
 		if ( ! is_string( $order['order_status'] ) || '' === trim( $order['order_status'] ) ) {
 			return false;
 		}
-		$status = array_map( 'trim', explode( ',', $order['order_status'] ) );
-		if ( in_array( 'cancel', $status, true ) ) {
+		$status = array_filter( array_map( 'trim', explode( ',', $order['order_status'] ) ), 'strlen' );
+		if ( ! $status || in_array( 'cancel', $status, true ) ) {
 			return false;
 		}
 		if ( in_array( 'estimate', $status, true ) ) {
@@ -161,29 +179,41 @@ final class Download {
 	/**
 	 * Atomic fixed-window counters. No raw email or IP is persisted.
 	 */
-	private static function consume_attempt( $identity, $limit ) {
+	private static function consume_attempt( $identity, $limit, $window ) {
 		global $wpdb;
-		$window = (int) floor( time() / ( 15 * MINUTE_IN_SECONDS ) );
 		$key    = '_transient_sosc_doc_' . hash_hmac( 'sha256', $identity . '|' . $window, wp_salt( 'nonce' ) );
-		// These transients deliberately use SQL so concurrent requests cannot lose increments.
 		$timeout = str_replace( '_transient_', '_transient_timeout_', $key );
-		add_option( $timeout, ( $window + 2 ) * 15 * MINUTE_IN_SECONDS, '', false );
-		$result = $wpdb->query(
+		// Create both rows together and avoid a stale option-cache lookup during concurrent initialization.
+		$initialized = $wpdb->query(
 			$wpdb->prepare(
-				"INSERT INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, '1', 'no') ON DUPLICATE KEY UPDATE option_value = CAST(option_value AS UNSIGNED) + 1",
-				$key
+				"INSERT INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, '0', 'no'), (%s, %d, 'no') ON DUPLICATE KEY UPDATE option_name = option_name",
+				$key,
+				$timeout,
+				( $window + 2 ) * 15 * MINUTE_IN_SECONDS
 			)
 		);
-		if ( false === $result ) {
-			return false;
+		if ( false === $initialized ) {
+			return null;
 		}
-		$count = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $key ) );
-		return null !== $count && (int) $count <= $limit;
+		// The write claims one remaining attempt. A later request cannot change this result.
+		$result = $wpdb->query( $wpdb->prepare(
+			"UPDATE {$wpdb->options} SET option_value = CAST(option_value AS UNSIGNED) + 1 WHERE option_name = %s AND CAST(option_value AS UNSIGNED) < %d",
+			$key,
+			$limit
+		) );
+		return false === $result ? null : 1 === $result;
 	}
 
-	private static function fail( $code = 403 ) {
+	private static function fail( $code = 403, $retry_after = 0 ) {
+		$message = esc_html__( 'ダウンロードできませんでした。入力内容と入金状況をご確認ください。', 'so-short-code' );
+		if ( 429 === $code ) {
+			header( 'Retry-After: ' . max( 1, $retry_after ) );
+			$message = esc_html__( 'ダウンロードの試行回数が上限に達しました。時間をおいてから再度お試しください。', 'so-short-code' );
+		} elseif ( 503 === $code ) {
+			$message = esc_html__( '現在、帳票を作成できません。時間をおいて再度お試しください。解消しない場合は店舗へお問い合わせください。', 'so-short-code' );
+		}
 		wp_die(
-			esc_html__( 'ダウンロードできませんでした。入力内容と入金状況をご確認ください。繰り返し操作した場合は、15分ほど待ってから再度お試しください。', 'so-short-code' ),
+			$message,
 			esc_html__( '帳票ダウンロード', 'so-short-code' ),
 			array(
 				'response'  => (int) $code,
@@ -223,106 +253,77 @@ final class Download {
 			return;
 		}
 		$ip     = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : 'unknown';
-		if ( ! self::consume_attempt( 'ip:' . $ip, 20 ) || ! self::consume_attempt( 'email:' . strtolower( $email ), 10 ) ) {
-			self::fail( 429 );
-			return;
+		$period = 15 * MINUTE_IN_SECONDS;
+		$window = intdiv( time(), $period );
+		foreach ( array( 'ip:' . $ip => 20, 'email:' . strtolower( $email ) => 10 ) as $identity => $limit ) {
+			$allowed = self::consume_attempt( $identity, $limit, $window );
+			if ( true !== $allowed ) {
+				self::fail( null === $allowed ? 503 : 429, ( $window + 1 ) * $period - time() );
+				return;
+			}
 		}
 		$order = self::find_order( $email, $number );
 		if ( ! self::allowed( $order, $type ) ) {
 			self::fail();
 			return;
 		}
-		self::output( (int) $order['ID'], $type, $company, $name );
+		self::output( $order, $number, $type, $company, $name );
 	}
 
-	private static function output( $order_id, $type, $company, $name ) {
-		global $usces;
-		$reduced = isset( $usces->options['tax_display'] ) && 'activate' === $usces->options['tax_display'] && usces_is_reduced_taxrate( $order_id );
-		$path    = USCES_PLUGIN_DIR . '/includes/' . ( $reduced ? 'order_print_ex.php' : 'order_print.php' );
-		if ( ! is_readable( $path ) || function_exists( 'usces_pdf_out' ) || headers_sent() ) {
+	private static function output( array $authorized, $number, $type, $company, $name ) {
+		$order_id = (int) $authorized['ID'];
+		$engine = USCES_PLUGIN_DIR . '/pdf/tcpdf/tcpdf.php';
+		$font = USCES_PLUGIN_DIR . '/pdf/tcpdf/fonts/msgothic.php';
+		$order_data = USCES_PLUGIN_DIR . '/classes/orderData.class.php';
+		if ( headers_sent() || ! is_readable( $engine ) || ! is_readable( $font ) || ! is_readable( $order_data ) ) {
 			self::fail( 503 );
 			return;
 		}
-		add_filter( 'usces_filter_pdf_order_data', static function ( $data ) use ( $order_id ) {
-			if ( ! self::same_order( $data, $order_id ) ) {
-				self::fail( 503 );
-			}
-			return $data;
-		}, PHP_INT_MAX );
-		if ( '' !== $company || '' !== $name ) {
-			$customer_contact = false;
-			add_filter( 'usces_filters_pdf_company_honor', static function ( $honor, $pdf_type, $data, $recipient_type ) use ( $company ) {
-				return '' !== $company && 'customer' === $recipient_type ? '御中' : $honor;
-			}, 10, 4 );
-			add_filter( 'usces_filters_pdf_person_honor', static function ( $honor, $pdf_type, $data, $recipient_type ) use ( $name ) {
-				return '' !== $name && 'customer' === $recipient_type ? ' 様' : $honor;
-			}, 10, 4 );
-			if ( 'nohin' === $type ) {
-				if ( 1 === (int) ( $usces->options['system']['pdf_delivery'] ?? 0 ) ) {
-					// Welcart addresses delivery statements to the shipping recipient.
-					add_filter( 'usces_filter_pdf_company_key', static function () { return 'sosc_pdf_recipient_override'; } );
-					add_filter( 'usces_filter_pdf_shipping_name', static function () use ( $company, $name ) {
-						return implode( "\n", array_filter( array( '' === $company ? '' : $company . ' 御中', '' === $name ? '' : $name . ' 様' ), static function ( $part ) { return '' !== $part; } ) );
-					} );
-					add_filter( 'usces_filters_pdf_person_honor', static function ( $honor, $pdf_type, $data, $recipient_type ) {
-						return 'nohin' === $pdf_type && 'delivery' === $recipient_type ? '' : $honor;
-					}, 10, 4 );
-				} else {
-					// A separate shipping block must keep the original shipping recipient.
-					add_filter( 'usces_filter_pdf_shipping_name', static function ( $original ) use ( &$customer_contact ) {
-						$customer_contact = false;
-						return $original;
-					} );
-				}
-			}
-			add_filter( 'usces_filter_pdf_customer_company', static function ( $original, $pdf_order_id ) use ( $order_id, $company, &$customer_contact ) {
-				if ( (int) $pdf_order_id === $order_id ) {
-					$customer_contact = true;
-					return $company;
-				}
-				return $original;
-			}, 10, 2 );
-			add_filter( 'usces_filter_pdf_customer_name', static function ( $original ) use ( $name ) {
-				return $name;
-			} );
-			add_filter( 'usces_filter_pdf_contact_person', static function ( $original, $pdf_type, $pdf_company, $pdf_order_id ) use ( $order_id, $name, &$customer_contact ) {
-				$override = $customer_contact && (int) $pdf_order_id === $order_id;
-				$customer_contact = false;
-				return $override ? ( '' === $name ? '' : $name . ' 様' ) : $original;
-			}, 10, 4 );
-		}
-		$stamp_id = (int) get_option( 'sosc_document_stamp_id', 0 );
-		$stamp_path = self::stamp_path( $stamp_id );
-		if ( $stamp_path ) {
-			foreach ( array( 'estimate', 'bill', 'invoice', 'receipt' ) as $kind ) {
-				add_filter( 'usces_filter_pdf_' . $kind . '_sign', static function () use ( $stamp_path ) { return $stamp_path; } );
-			}
-		}
-		// The stock renderer consumes only these two request fields and terminates.
-		// Do not set order_action, change the current user, or grant Welcart capabilities.
-		$_REQUEST = array(
-			'order_id' => $order_id,
-			'type'     => $type,
-		);
-		ob_start(
-			static function ( $buffer ) use ( $order_id, $type ) {
-				if ( self::valid_pdf( $buffer ) ) {
-					header( 'Content-Disposition: attachment; filename="' . $type . '-' . $order_id . '.pdf"' );
-					header( 'Cache-Control: private, no-store, max-age=0' );
-					header( 'X-Content-Type-Options: nosniff' );
-					return $buffer;
-				}
-				// Never expose renderer diagnostics or partial documents to a customer.
-				status_header( 503 );
-				header_remove( 'Content-Length' );
-				header_remove( 'Content-Disposition' );
-				header( 'Content-Type: text/plain; charset=UTF-8' );
-				header( 'Cache-Control: private, no-store, max-age=0' );
-				return __( '帳票を生成できませんでした。店舗へお問い合わせください。', 'so-short-code' );
-			}
-		);
-		// Welcart closes one buffer before streaming the PDF; preserve our outer buffer.
+
 		ob_start();
-		require $path;
+		try {
+			if ( ! class_exists( 'TCPDF', false ) ) {
+				require_once $engine;
+			}
+			require_once $order_data;
+			require_once __DIR__ . '/PdfTemplate.php';
+			$data = new \orderDataObject( $order_id );
+			if ( self::same_order( $data, $order_id )
+				&& hash_equals( strtolower( $authorized['order_email'] ), strtolower( $data->customer['email'] ) )
+				&& self::matches_order_number( $order_id, $number )
+				&& self::allowed( array( 'order_status' => $data->order['status'] ), $type )
+				&& self::has_order_details( $data ) ) {
+				$pdf = PdfTemplate::render( $data, $type, $company, $name, self::stamp_path( (int) get_option( 'sosc_document_stamp_id', 0 ) ), $number );
+			}
+		} catch ( \Throwable $error ) {
+			$pdf = null;
+		} finally {
+			$unexpected = ob_get_clean();
+		}
+		if ( '' !== $unexpected || ! self::valid_pdf( $pdf ?? null ) ) {
+			self::fail( 503 );
+			return;
+		}
+
+		header( 'Content-Type: application/pdf' );
+		header( 'Content-Disposition: attachment; filename="' . $type . '-' . $order_id . '.pdf"' );
+		header( 'Cache-Control: private, no-store, max-age=0' );
+		header( 'X-Content-Type-Options: nosniff' );
+		echo $pdf;
+		exit;
+	}
+
+	private static function has_order_details( $data ) {
+		$subtotal = $data->order['item_total_price'] ?? null;
+		if ( ! is_array( $data->cart ) || ! is_numeric( $subtotal ) || ! is_finite( (float) $subtotal ) ) {
+			return false;
+		}
+		foreach ( $data->cart as $item ) {
+			if ( ! is_array( $item ) || ! is_numeric( $item['price'] ?? null ) || ! is_numeric( $item['quantity'] ?? null )
+				|| ! is_finite( (float) $item['price'] * (float) $item['quantity'] ) ) {
+				return false;
+			}
+		}
+		return ! empty( $data->cart ) || 0.0 === (float) $subtotal;
 	}
 }

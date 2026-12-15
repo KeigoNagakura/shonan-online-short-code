@@ -31,6 +31,48 @@ try {
 		}
 		$ids[ $status ] = (int) $wpdb->insert_id;
 	}
+	if ( is_wp_error( sosc_set_value( 'packing_feature_is_check', '0' ) ) ) {
+		throw new RuntimeException( 'Could not disable packing in the fixture transaction.' );
+	}
+	$mock_reserved = true;
+	$clears = 0;
+	$schedules = 0;
+	$hook = \ShonanOnline\ShortCode\Packing\Plugin::DAILY_HOOK;
+	add_filter( 'pre_get_scheduled_event', static function ( $event, $event_hook ) use ( $hook, &$mock_reserved ) {
+		return $hook === $event_hook ? ( $mock_reserved ? (object) array( 'timestamp' => time() + HOUR_IN_SECONDS ) : false ) : $event;
+	}, 10, 2 );
+	add_filter( 'pre_clear_scheduled_hook', static function ( $result, $event_hook ) use ( $hook, &$clears, &$mock_reserved ) {
+		if ( $hook !== $event_hook ) {
+			return $result;
+		}
+		++$clears;
+		$mock_reserved = false;
+		return 1;
+	}, 10, 2 );
+	add_filter( 'pre_schedule_event', static function ( $result, $event ) use ( $hook, &$schedules ) {
+		if ( $hook !== $event->hook ) {
+			return $result;
+		}
+		++$schedules;
+		return true;
+	}, 10, 2 );
+	\ShonanOnline\ShortCode\Packing\Plugin::schedule();
+	\ShonanOnline\ShortCode\Packing\Plugin::schedule();
+	if ( 1 !== $clears || 0 !== $schedules ) {
+		throw new RuntimeException( 'Disabled packing did not remove its reservation once and keep it removed.' );
+	}
+	$disabled = \ShonanOnline\ShortCode\Packing\Maintenance::run();
+	$temporary = $wpdb->get_var( $wpdb->prepare( "SELECT status FROM {$table} WHERE id=%d", $ids['temporary'] ) );
+	if ( ! is_wp_error( $disabled ) || 'maintenance_order_lookup_unavailable' !== $disabled->get_error_code() || 'temporary' !== $temporary ) {
+		throw new RuntimeException( 'Disabled packing ran maintenance or modified a temporary order.' );
+	}
+	if ( is_wp_error( sosc_set_value( 'packing_feature_is_check', '1' ) ) ) {
+		throw new RuntimeException( 'Could not re-enable packing in the fixture transaction.' );
+	}
+	\ShonanOnline\ShortCode\Packing\Plugin::schedule();
+	if ( 1 !== $schedules ) {
+		throw new RuntimeException( 'Re-enabled packing did not restore the daily reservation.' );
+	}
 	$original_usces = $GLOBALS['usces'] ?? null;
 	$GLOBALS['usces'] = new stdClass();
 	try {

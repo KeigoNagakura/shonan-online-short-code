@@ -5,6 +5,9 @@ if (!defined('ABSPATH')) exit;
  */
 function SoScGetItemsPostOfCategory($slug, $list)
 {
+    if (!sosc_welcart_is_available()) {
+        return [];
+    }
     global $wpdb;
 	$slug = sanitize_title($slug);
 	$list = sosc_sanitize_list_count($list);
@@ -49,6 +52,9 @@ function SoScGetItemsPostOfCategory($slug, $list)
  */
 function SoScGetItemPost($postName)
 {
+    if (!sosc_welcart_is_available()) {
+        return null;
+    }
     global $wpdb;
 	$postName = sanitize_title($postName);
     // Select文実

@@ -22,19 +22,18 @@ $contentsBMCheckVal = sosc_get_value('contents_bm_is_check', '0');
 $fontSelectVal = sosc_get_value('font_change_select', 'default');
 // コンタクトフォーム変更
 $contactFormIsCheckVal = sosc_get_value('contact_form_is_check', '0');
-// WelCart店頭受取機能
-$welcartPickUpInStoreIsCheckVal = sosc_get_value('welcart_pick_up_in_store_is_check', '0');
-// WelCartサービス商品機能
-$welcartServiceItemStoreIsCheckVal = sosc_get_value('welcart_service_item_store_is_check', '0');
-// WelCart箱詰め設定機能
-$packingFeatureIsCheckVal = sosc_get_value('packing_feature_is_check', '0');
+if ($sosc_welcart_available) {
+    $welcartPickUpInStoreIsCheckVal = sosc_get_value('welcart_pick_up_in_store_is_check', '0');
+    $welcartServiceItemStoreIsCheckVal = sosc_get_value('welcart_service_item_store_is_check', '0');
+    $packingFeatureIsCheckVal = sosc_get_value('packing_feature_is_check', '0');
+    $storedDocumentStampId = (int) get_option('sosc_document_stamp_id', 0);
+    $documentStampMissing = $storedDocumentStampId > 0 && !\ShonanOnline\ShortCode\Documents\Download::stamp_path($storedDocumentStampId);
+    $documentStampId = $documentStampMissing ? 0 : $storedDocumentStampId;
+    $documentStampUrl = $documentStampId ? wp_get_attachment_image_url($documentStampId, 'thumbnail') : false;
+}
 // 月次バックアップ機能
 $monthlyBackupIsCheckVal = sosc_get_value('monthly_backup_is_check', '0');
 $monthlyBackupPasswordIsSet = \ShonanOnline\ShortCode\Backup\Manager::has_encryption_password();
-$storedDocumentStampId = (int) get_option('sosc_document_stamp_id', 0);
-$documentStampMissing = $storedDocumentStampId > 0 && !\ShonanOnline\ShortCode\Documents\Download::stamp_path($storedDocumentStampId);
-$documentStampId = $documentStampMissing ? 0 : $storedDocumentStampId;
-$documentStampUrl = $documentStampId ? wp_get_attachment_image_url($documentStampId, 'thumbnail') : false;
 ?>
 
 <div>
@@ -42,7 +41,9 @@ $documentStampUrl = $documentStampId ? wp_get_attachment_image_url($documentStam
         <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>">
             <input type="hidden" name="action" value="sosc_save_settings">
             <?php wp_nonce_field('sosc_save_settings', 'sosc_nonce'); ?>
-            <p><a href="#sosc_document_stamp_row">帳票用ハンコ設定へ移動</a></p>
+            <?php if ($sosc_welcart_available) : ?>
+                <p><a href="#sosc_document_stamp_row">帳票用ハンコ設定へ移動</a></p>
+            <?php endif; ?>
             <table class="table table-striped fs-7 sosc-settings-table">
                 <thead>
                     <tr>
@@ -141,6 +142,7 @@ $documentStampUrl = $documentStampId ? wp_get_attachment_image_url($documentStam
                         <td>コンタクトフォームの幅を広くする</td>
                     </tr>
                     <!-- ================================================================== -->
+                    <?php if ($sosc_welcart_available) : ?>
                     <tr>
                         <td>Welcart店頭受取機能</td>
                         <td>
@@ -228,6 +230,7 @@ $documentStampUrl = $documentStampId ? wp_get_attachment_image_url($documentStam
                         <td>有効にすると、サイドメニューに「箱詰め設定」が表示されます。必須設定を登録して基本設定の保存に成功すると、送料計算を開始します。</td>
                     </tr>
                     <!-- ================================================================== -->
+                    <?php endif; ?>
                     <tr>
                         <td>月次バックアップ</td>
                         <td>
@@ -263,6 +266,7 @@ $documentStampUrl = $documentStampId ? wp_get_attachment_image_url($documentStam
 						<td>月末に実行します。設定と動作の詳細は<a href="<?php echo esc_url(admin_url('admin.php?page=sosc_manual&topic=backup')); ?>">月次バックアップのマニュアル</a>をご覧ください。</td>
                     </tr>
                     <!-- ================================================================== -->
+                    <?php if ($sosc_welcart_available) : ?>
                     <tr id="sosc_document_stamp_row">
                         <td>帳票用ハンコ</td>
                         <td>
@@ -273,6 +277,7 @@ $documentStampUrl = $documentStampId ? wp_get_attachment_image_url($documentStam
                         </td>
                         <td>メディアライブラリの2MB以下・縦横1～2000pxのPNGまたはJPEG画像を、見積書・請求書・納品書・領収書に表示します。画像URLを知る人は元画像も閲覧できます。</td>
                     </tr>
+                    <?php endif; ?>
                 </tbody>
             </table>
             <input type="submit" class="btn btn-primary" value="保存" />

@@ -1,5 +1,10 @@
 <?php
 if (!defined('ABSPATH')) exit;
+
+function sosc_welcart_is_available() {
+    return defined('USCES_VERSION') || function_exists('usces_the_item');
+}
+
 // /**
 //  * Postsテーブルにデータがあれば上書き・なければ挿入(PostNameで検索)
 //  */

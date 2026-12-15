@@ -9,6 +9,9 @@ namespace ShonanOnline\ShortCode\Packing;
 
 final class Admin {
 	public static function register_menu() {
+		if ( ! sosc_welcart_is_available() ) {
+			return;
+		}
 		if ( current_user_can( 'wel_manage_order' ) ) {
 			add_submenu_page( 'usces_orderlist', '箱詰め個別対応', '箱詰め個別対応', 'wel_manage_order', 'sosc_packing_individual', array( __CLASS__, 'individual_orders_page' ) );
 		}
@@ -36,7 +39,7 @@ final class Admin {
 	}
 
 	public static function add_product_box() {
-		if ( ! current_user_can( 'manage_options' ) ) {
+		if ( ! sosc_welcart_is_available() || ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
 		add_meta_box( 'sosc-packing-product', '箱詰め設定', array( __CLASS__, 'product_box' ), 'post', 'normal', 'default' );

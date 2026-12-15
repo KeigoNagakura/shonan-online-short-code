@@ -8,7 +8,17 @@
 namespace ShonanOnline\ShortCode\Packing;
 
 final class Maintenance {
+	public static function available() {
+		return Settings::feature_selected()
+			&& isset( $GLOBALS['usces'] )
+			&& is_object( $GLOBALS['usces'] )
+			&& is_callable( array( $GLOBALS['usces'], 'get_order_id_by_pre_order_id' ) );
+	}
+
 	public static function run() {
+		if ( ! self::available() ) {
+			return new \WP_Error( 'maintenance_order_lookup_unavailable', '箱詰め設定またはWelcartの注文照合が無効なため、保守処理を実行しません。' );
+		}
 		global $wpdb;
 		$lock      = 'sosc_packing_maintenance_lock';
 		$lock_time = (int) get_option( $lock, 0 );
@@ -19,9 +29,6 @@ final class Maintenance {
 			return new \WP_Error( 'maintenance_locked', '別の保守処理が実行中です。しばらく待ってから再実行してください。' );
 		}
 		try {
-			if ( ! isset( $GLOBALS['usces'] ) || ! is_object( $GLOBALS['usces'] ) || ! method_exists( $GLOBALS['usces'], 'get_order_id_by_pre_order_id' ) ) {
-				return new \WP_Error( 'maintenance_order_lookup_unavailable', 'Welcartの注文照合を利用できないため、仮注文の整理を中止しました。' );
-			}
 			$now          = Database::now();
 			$deleted_logs = $wpdb->query( $wpdb->prepare( 'DELETE FROM ' . Database::table( 'logs' ) . ' WHERE expires_at IS NOT NULL AND expires_at < %s LIMIT 10000', $now ) );
 			if ( false === $deleted_logs ) {

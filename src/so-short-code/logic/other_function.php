@@ -33,7 +33,6 @@ function sosc_none_h1() {
 	}
 	echo '<div class="sosc_none_h1" style="display:none;">' . ( $is_target ? 'true' : 'false' ) . '</div>';
 }
-add_action( 'wp_footer', 'sosc_none_h1' );
 
 /**
  * --------------------------
@@ -65,7 +64,6 @@ function sosc_none_contents_tm() {
 	}
 	echo '<div class="sosc_none_contents_tm" style="display:none;">' . ( $is_target ? 'true' : 'false' ) . '</div>';
 }
-add_action( 'wp_footer', 'sosc_none_contents_tm' );
 
 /**
  * --------------------------
@@ -97,7 +95,6 @@ function sosc_none_contents_bm() {
 	}
 	echo '<div class="sosc_none_contents_bm" style="display:none;">' . ( $is_target ? 'true' : 'false' ) . '</div>';
 }
-add_action( 'wp_footer', 'sosc_none_contents_bm' );
 
 /**
  * --------------------------

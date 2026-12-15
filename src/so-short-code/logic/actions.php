@@ -35,8 +35,6 @@ function sosc_enqueue_last_front_assets() {
     }
     // 基本読み込み
     sosc_enqueue_last_assets();
-    // 機能用読み込み
-    sosc_function_assets();
 }
 add_action('wp_enqueue_scripts', 'sosc_enqueue_last_front_assets', 10);
 
@@ -51,7 +49,6 @@ function sosc_enqueue_dynamic_shortcode_assets($return, $tag) {
     if (0 === strpos((string) $tag, 'sosc_')) {
         sosc_enqueue_first_assets();
         sosc_enqueue_last_assets();
-        sosc_function_assets();
         if (did_action('wp_head') && !did_action('wp_footer')) {
             wp_print_styles(['bootstrap-scoped', 'sosc-common-css', 'sosc-cf-add-css', 'sosc-cw-cus-css', 'sosc-code-css', 'sosc-other-css']);
         }
@@ -69,7 +66,7 @@ function sosc_enqueue_admin_last_assets($hook) {
     if (!$page || !in_array($page, SOSC_ADMIN_PAGES, true)) {
         return;
     }
-    if ('sosc_menu' === $page) {
+    if ('sosc_menu' === $page && sosc_welcart_is_available()) {
         wp_enqueue_media();
     }
     sosc_enqueue_last_assets();
@@ -86,8 +83,9 @@ function sosc_handle_save_settings() {
     }
     check_admin_referer('sosc_save_settings', 'sosc_nonce');
 
+    $welcart_available = sosc_welcart_is_available();
     $stamp_id = null;
-    if (isset($_POST['sosc_document_stamp_id'])) {
+    if ($welcart_available && isset($_POST['sosc_document_stamp_id'])) {
         $stamp_input = is_string($_POST['sosc_document_stamp_id']) ? wp_unslash($_POST['sosc_document_stamp_id']) : '';
         $stamp_id = ctype_digit($stamp_input) ? (int) $stamp_input : -1;
         if ($stamp_id < 0 || ($stamp_id && !\ShonanOnline\ShortCode\Documents\Download::stamp_path($stamp_id))) {
@@ -100,7 +98,12 @@ function sosc_handle_save_settings() {
         sosc_redirect_settings_notice('設定保存用のトランザクションを開始できませんでした。データベースの状態を確認してください。', true);
     }
     $results = [];
-    foreach (['h1_is_check', 'contents_tm_is_check', 'contents_bm_is_check', 'contact_form_is_check', 'welcart_pick_up_in_store_is_check', 'welcart_service_item_store_is_check', 'monthly_backup_is_check'] as $key) {
+    $checkboxes = ['h1_is_check', 'contents_tm_is_check', 'contents_bm_is_check', 'contact_form_is_check', 'monthly_backup_is_check'];
+    if ($welcart_available) {
+        $checkboxes[] = 'welcart_pick_up_in_store_is_check';
+        $checkboxes[] = 'welcart_service_item_store_is_check';
+    }
+    foreach ($checkboxes as $key) {
         $results[] = sosc_set_value($key, isset($_POST[$key]) ? '1' : '0');
     }
     $font = isset($_POST['font_change_select']) ? sanitize_key(wp_unslash($_POST['font_change_select'])) : 'default';
@@ -129,11 +132,13 @@ function sosc_handle_save_settings() {
     }
     $results[] = sosc_set_value('monthly_backup_encryption', $remove_password ? 'none' : (\ShonanOnline\ShortCode\Backup\Manager::has_encryption_password() || '' !== $password ? 'aes256' : 'none'));
 
-    $packing_enabled = isset($_POST['packing_feature_is_check']) ? '1' : '0';
-    $previous_packing = sosc_get_value('packing_feature_is_check', '0');
-    $results[] = sosc_set_value('packing_feature_is_check', $packing_enabled);
-    if ((string) $previous_packing !== $packing_enabled || '0' === $packing_enabled) {
-        $results[] = \ShonanOnline\ShortCode\Packing\Settings::set_runtime_ready(false);
+    if ($welcart_available) {
+        $packing_enabled = isset($_POST['packing_feature_is_check']) ? '1' : '0';
+        $previous_packing = sosc_get_value('packing_feature_is_check', '0');
+        $results[] = sosc_set_value('packing_feature_is_check', $packing_enabled);
+        if ((string) $previous_packing !== $packing_enabled || '0' === $packing_enabled) {
+            $results[] = \ShonanOnline\ShortCode\Packing\Settings::set_runtime_ready(false);
+        }
     }
 
     $error = null;
@@ -231,17 +236,34 @@ function sosc_other_front_features_enabled() {
  * 機能用読み込み
  */
 function sosc_function_assets() {
+    if (!sosc_welcart_is_available() || !defined('USCES_CART_NUMBER') ||
+        (int) USCES_CART_NUMBER < 1 || !is_page((int) USCES_CART_NUMBER)) {
+        return;
+    }
     // WelCart店頭受取機能状況取得
     $welcartPickUpInStore = sosc_get_value('welcart_pick_up_in_store_is_check', '0');
+    $welcartServiceItemStore = sosc_get_value('welcart_service_item_store_is_check', '0');
+    if ($welcartPickUpInStore == '1' || $welcartServiceItemStore == '1') {
+        add_filter('usces_filter_the_payment_method_row', 'sosc_mark_welcart_payment_type', 10, 3);
+    }
     if ($welcartPickUpInStore == '1') {
-        wp_enqueue_style('sosc-wc-pick-up-in-store-css', SOSC_CSS_PATH . 'wc_pick_up_in_store.css', [], SOSC_CSS_JS_TIME, 'all');
-        wp_enqueue_script('sosc-wc-pick-up-in-store-js', SOSC_JS_PATH . 'short-code/wc_pick_up_in_store.js', ['jquery'], SOSC_CSS_JS_TIME, true);
+        $pickup_asset_version = SOSC_CSS_JS_TIME . '.3';
+        wp_enqueue_style('sosc-wc-pick-up-in-store-css', SOSC_CSS_PATH . 'wc_pick_up_in_store.css', [], $pickup_asset_version, 'all');
+        wp_enqueue_script('sosc-wc-pick-up-in-store-js', SOSC_JS_PATH . 'short-code/wc_pick_up_in_store.js', ['jquery'], SOSC_CSS_JS_TIME . '.7', true);
     }
     // WelCartサービス商品機能状況取得
-    $welcartServiceItemStore = sosc_get_value('welcart_service_item_store_is_check', '0');
     if ($welcartServiceItemStore == '1') {
-        wp_enqueue_script('sosc-wc-service-item-store-js', SOSC_JS_PATH . 'short-code/wc_service_item_store.js', ['jquery'], SOSC_CSS_JS_TIME . '.1', true);
+        wp_enqueue_script('sosc-wc-service-item-store-js', SOSC_JS_PATH . 'short-code/wc_service_item_store.js', ['jquery'], SOSC_CSS_JS_TIME . '.4', true);
     }
+}
+add_action('wp_enqueue_scripts', 'sosc_function_assets', 10);
+
+function sosc_mark_welcart_payment_type($row, $id, $payment) {
+    if (!isset($payment['settlement'])) {
+        return $row;
+    }
+    $type = 'COD' === $payment['settlement'] ? 'cod' : 'other';
+    return preg_replace('/<input name="offer\[payment_name\]"/', '<input data-sosc-payment-type="' . $type . '" name="offer[payment_name]"', $row, 1);
 }
 
 /**
@@ -265,8 +287,6 @@ function sosc_front_assets_required() {
             'contents_tm_is_check',
             'contents_bm_is_check',
             'contact_form_is_check',
-            'welcart_pick_up_in_store_is_check',
-            'welcart_service_item_store_is_check',
         ];
         $values = sosc_get_values(array_merge($settings, ['font_change_select']));
         foreach ($settings as $setting) {
