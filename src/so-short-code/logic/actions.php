@@ -249,11 +249,11 @@ function sosc_function_assets() {
     if ($welcartPickUpInStore == '1') {
         $pickup_asset_version = SOSC_CSS_JS_TIME . '.3';
         wp_enqueue_style('sosc-wc-pick-up-in-store-css', SOSC_CSS_PATH . 'wc_pick_up_in_store.css', [], $pickup_asset_version, 'all');
-        wp_enqueue_script('sosc-wc-pick-up-in-store-js', SOSC_JS_PATH . 'short-code/wc_pick_up_in_store.js', ['jquery'], SOSC_CSS_JS_TIME . '.4', true);
+        wp_enqueue_script('sosc-wc-pick-up-in-store-js', SOSC_JS_PATH . 'short-code/wc_pick_up_in_store.js', ['jquery'], SOSC_CSS_JS_TIME . '.5', true);
     }
     // WelCartサービス商品機能状況取得
     if ($welcartServiceItemStore == '1') {
-        wp_enqueue_script('sosc-wc-service-item-store-js', SOSC_JS_PATH . 'short-code/wc_service_item_store.js', ['jquery'], SOSC_CSS_JS_TIME . '.3', true);
+        wp_enqueue_script('sosc-wc-service-item-store-js', SOSC_JS_PATH . 'short-code/wc_service_item_store.js', ['jquery'], SOSC_CSS_JS_TIME . '.4', true);
     }
 }
 add_action('wp_enqueue_scripts', 'sosc_function_assets', 10);

@@ -38,6 +38,9 @@ $(function () {
             // 配送先の選択欄と住所欄を、支払い方法の表の後へまとめて移動する。
             const deliveryTable = $('#delivery_table');
             const destinationTable = deliveryTable.prev('table.customer_form');
+            const customerAddress = deliveryInfoEle.find('#delivery_flag1:enabled');
+            const alternateAddress = deliveryInfoEle.find('#delivery_flag2:enabled');
+            let restoreAlternateAddress = null;
             const paymentInput = $('input[name="offer[payment_name]"]').first();
             const paymentBlock = paymentInput.closest('table').length ? paymentInput.closest('table') : paymentInput.closest('dl');
             if (destinationTable.length && deliveryTable.length && paymentBlock.length &&
@@ -80,8 +83,16 @@ $(function () {
                     deliveryDateSelectEle.closest('tr').children('th').text('お受け取り希望日');
                     deliveryTimeSelectEle.closest('tr').children('th').text('お受け取り時間');
                     // 配送先テーブルを非表示にする
-                    $('#delivery_table').hide();
-                    $('#delivery_table').prev('table.customer_form').hide();
+                    if (customerAddress.length) {
+                        if (restoreAlternateAddress === null) {
+                            restoreAlternateAddress = alternateAddress.is(':checked');
+                        }
+                        if (!customerAddress.is(':checked')) {
+                            customerAddress.trigger('click');
+                        }
+                        deliveryTable.hide();
+                        destinationTable.hide();
+                    }
                     // 到着希望日から「指定しない」を非表示にする
                     let $first = $('#' + deliveryDateSelectIdName + ' option:first');
                     if ($first.length && $.trim($first.text()) === '指定しない') {
@@ -100,12 +111,14 @@ $(function () {
                     deliveryDateSelectEle.closest('tr').children('th').text('到着希望日');
                     deliveryTimeSelectEle.closest('tr').children('th').text('到着希望時間');
                     // 配送先を表示
-                    $('#delivery_table').prev('table.customer_form').show();
-                    // 配送先の別の配送先を指定するの状況に合わせて設定
-                    if ($('#delivery_flag2').is(':checked')) {
-                        $('#delivery_table').show();
-                    } else {
-                        $('#delivery_table').hide();
+                    if (restoreAlternateAddress !== null) {
+                        const restore = restoreAlternateAddress;
+                        restoreAlternateAddress = null;
+                        destinationTable.show();
+                        if (restore) {
+                            alternateAddress.trigger('click');
+                        }
+                        deliveryTable.toggle(alternateAddress.is(':checked'));
                     }
                 }
             }

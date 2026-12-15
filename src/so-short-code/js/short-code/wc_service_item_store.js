@@ -28,10 +28,15 @@ $(function () {
         deliveryMethodSelect
             .val(deliveryOptions.val())
             .trigger('change');
-        // 配送先非表示
-        const deliverySend = $('#delivery_flag1').closest('tr');
-        deliverySend.hide();
-        deliverySend.next('tr').hide();
+        // 非表示の配送先がWelcartの必須入力にならないよう、購入者情報と同じ配送先に戻す。
+        const customerAddress = deliveryInfoEle.find('#delivery_flag1:enabled');
+        if (customerAddress.length) {
+            if (!customerAddress.is(':checked')) {
+                customerAddress.trigger('click');
+            }
+            customerAddress.closest('table.customer_form').hide();
+            deliveryInfoEle.find('#delivery_table').hide();
+        }
         // 配送方法非表示
         deliveryMethodSelect.closest('tr').hide();
         // 到着希望日非表示
