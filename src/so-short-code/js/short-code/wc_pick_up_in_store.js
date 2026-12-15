@@ -30,10 +30,10 @@ $(function () {
             // 店頭受け取り機能実行
             // ============================
             // 使用要素
-            let deliveryDateSelectIdName = 'delivery_date_select'           // 到着希望日ID名
             let deliveryMethodSelectEle = $(deliveryMethodSelectClass);     // 配送方法要素
-            let deliveryDateSelectEle = $('#' + deliveryDateSelectIdName);  // 到着希望日要素
-            let deliveryTimeSelectEle = $('#delivery_time_select');         // 到着希望時間要素
+            const deliveryDateSelector = '#delivery_date_select';
+            const deliveryTimeSelector = '#delivery_time_select';
+            const dateFields = deliveryDateSelector + ', ' + deliveryTimeSelector;
             deliveryMethodSelectEle.closest('tr').children('th').first().text('受け取り方法');
             // 配送先の選択欄と住所欄を、支払い方法の表の後へまとめて移動する。
             const deliveryTable = $('#delivery_table');
@@ -54,22 +54,33 @@ $(function () {
             $(document).on('change', deliveryMethodSelectClass, function () {
                 syncDeliveryDateOptions();
             });
-            // 到着希望日の変化を監視
-            const target = document.getElementById(deliveryDateSelectIdName);
-            if (target) {
-                const observer = new MutationObserver(function () {
-                    syncDeliveryDateOptions();
+            // 候補だけの更新と、選択欄自体の差し替えを検知する。
+            const observer = new MutationObserver(function (records) {
+                const dateFieldsChanged = records.some(function (record) {
+                    if (record.target.nodeType === 1 && record.target.closest(dateFields)) {
+                        return true;
+                    }
+                    return [...record.addedNodes, ...record.removedNodes].some(node =>
+                        node.nodeType === 1 && (node.matches(dateFields) || node.querySelector(dateFields))
+                    );
                 });
-                observer.observe(target, {
-                    childList: true
-                });
-            }
+                if (dateFieldsChanged) {
+                    syncDateFields(isPickupSelected());
+                }
+            });
+            observer.observe(deliveryInfoEle[0], {childList: true, subtree: true});
             // =================================================
             // 配送方法変更処理
             // =================================================
-            function syncDeliveryDateOptions() {
-                const isStorePickup = $.trim($(deliveryMethodSelectClass + ' option:selected').text()) === targetText;
-                const dateSelect = document.getElementById(deliveryDateSelectIdName);
+            function isPickupSelected() {
+                return $.trim(deliveryInfoEle.find(deliveryMethodSelectClass + ' option:selected').text()) === targetText;
+            }
+
+            function syncDateFields(isStorePickup) {
+                const dateField = deliveryInfoEle.find(deliveryDateSelector);
+                const dateSelect = dateField[0];
+                dateField.closest('tr').children('th').text(isStorePickup ? 'お受け取り希望日' : '到着希望日');
+                deliveryInfoEle.find(deliveryTimeSelector).closest('tr').children('th').text(isStorePickup ? 'お受け取り時間' : '到着希望時間');
                 if (removedNoPreference && removedNoPreference.next.parentNode !== dateSelect) {
                     // Welcart supplied a new list. Its options take precedence over the old list.
                     removedNoPreference = null;
@@ -93,6 +104,11 @@ $(function () {
                         }
                     }
                 }
+            }
+
+            function syncDeliveryDateOptions() {
+                const isStorePickup = isPickupSelected();
+                syncDateFields(isStorePickup);
                 const payments = $('input[name="offer[payment_name]"]');
                 const codPayments = payments.filter(function () {
                     const type = this.getAttribute('data-sosc-payment-type');
@@ -105,8 +121,6 @@ $(function () {
                 });
                 if (isStorePickup) {
                     // 店頭受け取りを選択
-                    deliveryDateSelectEle.closest('tr').children('th').text('お受け取り希望日');
-                    deliveryTimeSelectEle.closest('tr').children('th').text('お受け取り時間');
                     // 配送先テーブルを非表示にする
                     if (customerAddress.length) {
                         if (restoreAlternateAddress === null) {
@@ -128,8 +142,6 @@ $(function () {
                     }
                 } else {
                     // それ以外を選択
-                    deliveryDateSelectEle.closest('tr').children('th').text('到着希望日');
-                    deliveryTimeSelectEle.closest('tr').children('th').text('到着希望時間');
                     // 配送先を表示
                     if (restoreAlternateAddress !== null) {
                         const restore = restoreAlternateAddress;
