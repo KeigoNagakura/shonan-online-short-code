@@ -261,9 +261,9 @@ $monthlyBackupPasswordIsSet = \ShonanOnline\ShortCode\Backup\Manager::has_encryp
 									<label class='form-check mt-2'><input class='form-check-input' type='checkbox' name='monthly_backup_password_remove' value='1'> 保存済み暗号化パスワードを解除する</label>
 								<?php endif; ?>
 							</div>
-							<p id='monthly_backup_encryption_unavailable' class='mt-2 mb-0 text-muted' <?php echo '1' === $monthlyBackupIsCheckVal && ! $monthlyBackupEncryptionAvailable ? '' : 'hidden'; ?>>このサーバーでは暗号化ZIPを利用できないため、暗号化なしでバックアップします。</p>
+							<p id='monthly_backup_encryption_unavailable' class='mt-2 mb-0 text-muted' <?php echo '1' === $monthlyBackupIsCheckVal && ! $monthlyBackupEncryptionAvailable ? '' : 'hidden'; ?>><?php echo esc_html($monthlyBackupPasswordIsSet ? '暗号化ZIPを利用できないため、バックアップを作成できません。' : 'このサーバーでは暗号化ZIPを利用できません。'); ?></p>
 						</td>
-						<td>月末に実行します。設定と動作の詳細は<a href="<?php echo esc_url(admin_url('admin.php?page=sosc_manual&topic=backup')); ?>">月次バックアップのマニュアル</a>をご覧ください。</td>
+						<td><a href="<?php echo esc_url(admin_url('admin.php?page=sosc_manual&topic=backup')); ?>">月次バックアップのマニュアル</a></td>
                     </tr>
                     <!-- ================================================================== -->
                     <?php if ($sosc_welcart_available) : ?>
