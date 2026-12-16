@@ -28,16 +28,19 @@ if ( 'engine_error' === $case ) {
 
 $path = $args[1] ?? '';
 $tax_cases = array( 'tax_snapshot', 'tax_snapshot_missing', 'tax_snapshot_conflict' );
-if ( ! in_array( $case, array_merge( $tax_cases, array( 'delivery', 'delivery_separate', 'delivery_international', 'long', 'blank_lines', 'nested', 'inclusive', 'many', 'adjusted_tax', 'legacy_condition', 'legacy_rate', 'partial_details' ) ), true )
+$delivery_cases = array( 'delivery', 'delivery_separate', 'delivery_international', 'delivery_address_only', 'delivery_custom_recipient' );
+if ( ! in_array( $case, array_merge( $tax_cases, $delivery_cases, array( 'estimate', 'receipt', 'long', 'blank_lines', 'nested', 'inclusive', 'many', 'adjusted_tax', 'legacy_condition', 'legacy_rate', 'partial_details' ) ), true )
 	|| ! $path || '.pdf' !== substr( $path, -4 ) || file_exists( $path ) ) {
 	throw new RuntimeException( 'Expected a supported case and an unused PDF output path.' );
 }
 global $usces;
 $usces->options['system']['pdf_delivery'] = 'delivery_separate' === $case ? 0 : 1;
 $usces->options['system']['addressform'] = 'delivery_international' === $case ? 'US' : 'JP';
+$usces->options['address1'] = '販売者専用住所';
+$usces->options['tel_number'] = '0466-00-3333';
 $data = (object) array(
-	'customer'  => array( 'name1' => 'テスト購入者', 'address1' => '購入者専用住所' ),
-	'deliveri'  => array( 'name1' => '', 'name2' => 'テスト受取人', 'zipcode' => '251-0052', 'address1' => '配送先専用住所' ),
+	'customer'  => array( 'name1' => 'テスト購入者', 'address1' => '購入者専用住所', 'tel' => '0466-00-1111' ),
+	'deliveri'  => array( 'name1' => '', 'name2' => 'テスト受取人', 'zipcode' => '251-0052', 'address1' => '配送先専用住所', 'tel' => '0466-00-2222' ),
 	'cart'      => array( array(
 		'cart_id'   => 0,
 		'post_id'   => 0,
@@ -95,13 +98,16 @@ if ( 'long' === $case ) {
 		'name1' => 'Taylor', 'name2' => 'Alex', 'zipcode' => 'A1A 1A1',
 		'address1' => 'Test City', 'address2' => '12 Sample Street', 'pref' => '-- Select --', 'country' => 'Canada',
 	);
+} elseif ( 'delivery_address_only' === $case ) {
+	unset( $data->deliveri['name2'] );
 } elseif ( in_array( $case, $tax_cases, true ) ) {
 	$data->condition['applicable_taxrate'] = 'reduced';
 	$data->cart[0]['price'] = 1080;
 	$data->order['item_total_price'] = 1080;
 	$data->order['total_full_price'] = 1080;
 }
-$type = in_array( $case, array( 'delivery', 'delivery_separate', 'delivery_international' ), true ) ? 'nohin' : 'bill';
+$case_types = array( 'estimate' => 'mitumori', 'receipt' => 'receipt' );
+$type = in_array( $case, $delivery_cases, true ) ? 'nohin' : ( $case_types[ $case ] ?? 'bill' );
 set_error_handler( static function ( $severity, $message, $file, $line ) {
 	if ( E_WARNING === $severity && 'tax.class.php' === basename( $file ) ) {
 		throw new ErrorException( $message, 0, $severity, $file, $line );
@@ -136,7 +142,9 @@ try {
 		$data->cart[0]['cart_id'] = $cart_id;
 		$data->cart[0]['post_id'] = $cart_id;
 	}
-	$pdf = ShonanOnline\ShortCode\Documents\PdfTemplate::render( $data, $type, '', '', null, '00000000' );
+	$company = 'delivery_custom_recipient' === $case ? '指定会社' : '';
+	$name = 'delivery_custom_recipient' === $case ? '指定名' : '';
+	$pdf = ShonanOnline\ShortCode\Documents\PdfTemplate::render( $data, $type, $company, $name, null, '00000000' );
 } finally {
 	if ( $transaction ) {
 		$wpdb->query( 'ROLLBACK' );
