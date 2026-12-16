@@ -65,13 +65,17 @@ def text_positions(path: Path):
 
 def verify_layout(path: Path, content: str) -> None:
     expected = {
-        "delivery": ("納品書", "テスト受取人 様", "251-0052 配送先専用住所"),
-        "delivery_separate": ("納品書", "テスト購入者 様", "配送先\nテスト受取人 様\n251-0052 配送先専用住所"),
-        "delivery_international": ("納品書", "Alex Taylor", "12 Sample Street Test City A1A 1A1 Canada"),
+        "delivery": ("納品書", "テスト受取人 様"),
+        "delivery_separate": ("納品書", "テスト購入者 様", "配送先\nテスト受取人 様"),
+        "delivery_international": ("納品書", "Alex Taylor 様"),
+        "delivery_address_only": ("納品書", "テスト購入者 様"),
+        "delivery_custom_recipient": ("納品書", "指定会社 御中", "指定名 様"),
+        "estimate": ("見積書", "テスト購入者 様"),
+        "receipt": ("領収書", "テスト購入者 様"),
         "long": ("LINE001", "LINE150"),
         "blank_lines": ("商品メッセージ：一行目\n二行目\n三行目",),
         "nested": ("配送メモ：通常, 追加, 最終",),
-        "inclusive": ("内消費税\n100\n合計\n1,100", "10%対象 1,100（消費税 100）"),
+        "inclusive": ("請求書", "テスト購入者 様", "内消費税\n100\n合計\n1,100", "10%対象 1,100（消費税 100）"),
         "many": ("検証明細001", "検証明細081", "内消費税\n8,100\n合計\n89,100"),
         "adjusted_tax": ("値引き・調整\n-200", "消費税\n80\n合計\n880", "税率別内訳は、注文時の金額と照合できなかったため表示していません。"),
         "legacy_condition": ("内消費税\n100\n合計\n1,100", "10%対象 1,100（消費税 100）"),
@@ -83,10 +87,20 @@ def verify_layout(path: Path, content: str) -> None:
     }[path.stem]
     if any(term not in content for term in expected):
         raise SystemExit(f"{path.name}: expected printable text not found")
-    if path.stem == "delivery" and "購入者専用住所" in content:
+    if path.stem in ("delivery", "delivery_custom_recipient") and "テスト購入者" in content:
         raise SystemExit(f"{path.name}: shipping recipient was replaced with the buyer")
-    if path.stem == "delivery_international" and "-- Select --" in content:
-        raise SystemExit(f"{path.name}: a placeholder was printed as part of the address")
+    if path.stem == "delivery_custom_recipient" and "テスト受取人" in content:
+        raise SystemExit(f"{path.name}: original recipient was printed with the custom recipient")
+    if path.stem == "delivery_address_only" and "配送先" in content:
+        raise SystemExit(f"{path.name}: empty delivery section was printed")
+    private_fields = (
+        "購入者専用住所", "配送先専用住所", "251-0052", "0466-00-1111", "0466-00-2222",
+        "12 Sample Street", "Test City", "A1A 1A1", "Canada",
+    )
+    if any(field in content for field in private_fields):
+        raise SystemExit(f"{path.name}: customer or delivery contact details were printed")
+    if "販売者専用住所" not in content or "TEL 0466-00-3333" not in content:
+        raise SystemExit(f"{path.name}: seller contact details are missing")
     if path.stem in ("adjusted_tax", "legacy_rate", "tax_snapshot_missing", "tax_snapshot_conflict") and re.search(r"\d+%対象|内消費税", content):
         raise SystemExit(f"{path.name}: incompatible tax breakdown was printed")
     if path.stem == "partial_details" and ("10%対象" in content or "内消費税" in content):

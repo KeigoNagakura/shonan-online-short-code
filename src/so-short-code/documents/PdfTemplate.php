@@ -31,18 +31,15 @@ final class PdfTemplate {
 		$japanese_address = 'JP' === usces_get_apply_addressform( $options['system']['addressform'] ?? 'JP' );
 		$delivery_company = 'nohin' === $type ? (string) $usces->get_order_meta_value( 'csde_company', $order['ID'] ) : '';
 		$delivery_name = self::name( $data->deliveri, $japanese_address );
-		$delivery_address = self::address( $data->deliveri, $japanese_address );
-		$has_delivery = '' !== $delivery_name || '' !== $delivery_company || '' !== $delivery_address;
+		$has_delivery = '' !== $delivery_name || '' !== $delivery_company;
 		$ship_to = 'nohin' === $type && 1 === (int) ( $options['system']['pdf_delivery'] ?? 0 ) && $has_delivery;
-		$address = $ship_to ? $data->deliveri : $data->customer;
 		if ( '' === $company && '' === $name ) {
 			$company = $ship_to ? $delivery_company : (string) $usces->get_order_meta_value( 'cscs_company', $order['ID'] );
-			$name    = self::name( $address, $japanese_address );
+			$name    = $ship_to ? $delivery_name : self::name( $data->customer, $japanese_address );
 		}
 		$recipient = self::lines( array(
 			'' !== $company ? $company . ' 御中' : '',
 			'' !== $name ? $name . ' 様' : '',
-			self::address( $address, $japanese_address ),
 		) );
 		$seller = self::lines( array(
 			get_option( 'blogname' ),
@@ -76,7 +73,6 @@ final class PdfTemplate {
 			$pdf->writeHTML( '<p>配送先<br>' . self::lines( array(
 				'' !== $delivery_company ? $delivery_company . ' 御中' : '',
 				'' !== $delivery_name ? $delivery_name . ' 様' : '',
-				$delivery_address,
 			) ) . '</p>' );
 		}
 
@@ -298,22 +294,4 @@ final class PdfTemplate {
 		return checkdate( (int) $parts[2], (int) $parts[3], (int) $parts[1] ) ? substr( $parts[0], 0, 10 ) : '';
 	}
 
-	private static function address( array $address, $japanese ) {
-		$zip = trim( (string) ( $address['zipcode'] ?? '' ) );
-		$address['zip'] = '' !== $zip ? $zip : ( $address['zip'] ?? '' );
-		if ( in_array( $address['pref'] ?? '', array( '-- Select --', __( '-- Select --', 'usces' ) ), true ) ) {
-			$address['pref'] = '';
-		}
-		$address['country'] = ( $address['country'] ?? '' ) ?: ( $address['country_code'] ?? '' );
-		$fields = $japanese
-			? array( 'zip', 'pref', 'address1', 'address2', 'address3' )
-			: array( 'address2', 'address3', 'address1', 'pref', 'zip', 'country' );
-		if ( $japanese && ! in_array( $address['country_code'] ?? $address['country'], array( '', 'JP', 'Japan', '日本' ), true ) ) {
-			$fields[] = 'country';
-		}
-		$parts = array_map( static function ( $field ) use ( $address ) {
-			return trim( (string) ( $address[ $field ] ?? '' ) );
-		}, $fields );
-		return implode( ' ', array_filter( $parts, 'strlen' ) );
-	}
 }
