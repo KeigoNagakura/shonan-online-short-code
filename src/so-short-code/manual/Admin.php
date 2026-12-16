@@ -143,6 +143,9 @@ final class Admin {
 			<?php if ( ! empty( $item['details'] ) ) : ?>
 				<section><h2>動作と暗号化</h2><ul><?php foreach ( $item['details'] as $detail ) : ?><li><?php echo esc_html( $detail ); ?></li><?php endforeach; ?></ul></section>
 			<?php endif; ?>
+			<?php if ( 'backup' === $slug ) : ?>
+				<?php require __DIR__ . '/backup-guide.php'; ?>
+			<?php endif; ?>
 			<section class="sosc-manual-note"><h2>確認・注意点</h2><p><?php echo esc_html( $item['note'] ); ?></p></section>
 			<?php if ( 'updates' === $slug || 'backup' === $slug ) : ?>
 				<?php self::runtime_status( $slug ); ?>

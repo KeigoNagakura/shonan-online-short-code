@@ -11,5 +11,4 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 if ( \ShonanOnline\ShortCode\Backup\Plugin::enabled() ) {
 	\ShonanOnline\ShortCode\Backup\Admin::render_status();
-	require __DIR__ . '/explanation_view.php';
 }
