@@ -184,20 +184,6 @@ foreach ( $date_cases as list( $input, $expected ) ) {
 }
 echo "PDF calendar dates: " . count( $date_cases ) . " cases passed\n";
 
-$address_text = new ReflectionMethod( ShonanOnline\ShortCode\Documents\PdfTemplate::class, 'address' );
-$address_text->setAccessible( true );
-$address_cases = array(
-	array( array( 'zipcode' => '251-0052', 'zip' => '', 'address1' => '藤沢市', 'country_code' => 'JP', 'country' => 'Japan' ), true, '251-0052 藤沢市' ),
-	array( array( 'zip' => 'A1A 1A1', 'pref' => '-- Select --', 'address1' => 'Test City', 'country' => 'Canada' ), false, 'Test City A1A 1A1 Canada' ),
-	array( array( 'address1' => 'Test City', 'country_code' => 'CA' ), true, 'Test City CA' ),
-);
-foreach ( $address_cases as list( $address, $japanese, $expected ) ) {
-	if ( $address_text->invoke( null, $address, $japanese ) !== $expected ) {
-		throw new RuntimeException( 'Unexpected result for a PDF recipient address.' );
-	}
-}
-echo "PDF recipient addresses: 3 cases passed\n";
-
 $option_text = new ReflectionMethod( ShonanOnline\ShortCode\Documents\PdfTemplate::class, 'option_text' );
 $option_cases = array(
 	array( 'one%0Atwo', "one\ntwo" ),

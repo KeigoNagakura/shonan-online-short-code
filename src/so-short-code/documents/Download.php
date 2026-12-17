@@ -85,7 +85,7 @@ final class Download {
 			<div class="mb-3"><label class="form-label d-block" for="<?php echo esc_attr( $type_id ); ?>"><?php esc_html_e( '帳票の種類', 'so-short-code' ); ?></label><select class="form-select mt-2" id="<?php echo esc_attr( $type_id ); ?>" name="sosc_document" required><option value="" disabled selected><?php esc_html_e( '帳票を選択してください', 'so-short-code' ); ?></option><option value="mitumori"><?php esc_html_e( '見積書', 'so-short-code' ); ?></option><option value="bill"><?php esc_html_e( '請求書', 'so-short-code' ); ?></option><option value="nohin"><?php esc_html_e( '納品書', 'so-short-code' ); ?></option><option value="receipt"><?php esc_html_e( '領収書', 'so-short-code' ); ?></option></select></div>
 			<input type="hidden" name="action" value="sosc_wc_documents">
 			<input type="hidden" name="sosc_nonce" value="<?php echo esc_attr( wp_create_nonce( 'sosc_wc_documents' ) ); ?>">
-			<button class="btn btn-primary" type="submit"><?php esc_html_e( '選択した帳票をダウンロード', 'so-short-code' ); ?></button>
+			<button class="btn btn-primary mt-2" type="submit"><?php esc_html_e( '選択した帳票をダウンロード', 'so-short-code' ); ?></button>
 		</form>
 		</div>
 		<?php
