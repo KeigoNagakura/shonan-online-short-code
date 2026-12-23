@@ -2,7 +2,8 @@
 /** Isolated regression for individual-shipping history and event timestamps. */
 namespace ShonanOnline\ShortCode\Packing {
 	final class Settings {
-		public static function get( $key ) { return 'fixed'; }
+		public static $price_policy = 'fixed';
+		public static function get( $key ) { return self::$price_policy; }
 	}
 	final class Database {
 		public static function table( $name ) { return 'test_' . $name; }
@@ -38,6 +39,7 @@ namespace {
 		'actual_shipping_method' => '', 'outcome' => '', 'price_difference_state' => '',
 		'contacted_at' => '2026-12-13 10:00:00', 'consented_at' => null,
 		'adjustment_completed_at' => null, 'operation_note' => '', 'completed_at' => null,
+		'snapshot' => null,
 	);
 	require $argv[1] ?? dirname( __DIR__ ) . '/src/so-short-code/packing/src/Admin.php';
 	$update = new \ReflectionMethod( \ShonanOnline\ShortCode\Packing\Admin::class, 'update_individual' );
@@ -57,6 +59,29 @@ namespace {
 	$updated = json_decode( $wpdb->row->history, true );
 	if ( 2 !== count( $updated ) || $history[0] !== $updated[0] || '確認中' !== $updated[1]['before']['operation_note'] ) {
 		throw new \RuntimeException( 'Existing history was overwritten.' );
+	}
+	$_POST['business_revision'] = '2';
+	$_POST['individual_state'] = 'done';
+	$_POST['outcome'] = 'shipped';
+	$_POST['actual_shipping_method'] = 'test-method';
+	$_POST['price_difference_state'] = 'charged';
+	foreach ( array(
+		array( '{"price_policy":"fixed"}', 'adjust', 'fixed_policy_charge' ),
+		array( null, 'adjust', 'order_price_policy_missing' ),
+		array( '{broken', 'adjust', 'order_price_policy_missing' ),
+		array( '{"price_policy":"adjust"}', 'fixed', 'adjustment_incomplete' ),
+	) as list( $snapshot, $current_policy, $expected ) ) {
+		$wpdb->row->snapshot = $snapshot;
+		\ShonanOnline\ShortCode\Packing\Settings::$price_policy = $current_policy;
+		$rejected = $update->invoke( null );
+		if ( ! $rejected instanceof WP_Error || $expected !== $rejected->code || 2 !== $wpdb->row->business_revision ) {
+			throw new \RuntimeException( 'Wrong order-policy validation: ' . $expected );
+		}
+	}
+	$_POST['consented'] = '1';
+	$_POST['adjustment_completed'] = '1';
+	if ( true !== $update->invoke( null ) || 'charged' !== $wpdb->row->price_difference_state || 3 !== $wpdb->row->business_revision ) {
+		throw new \RuntimeException( 'A verified adjustment under the saved order policy could not be recorded.' );
 	}
 	echo "Individual shipping audit: passed\n";
 }

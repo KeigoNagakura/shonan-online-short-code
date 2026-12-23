@@ -20,6 +20,10 @@ final class WelcartIntegration {
 		add_action( 'usces_action_order_edit_form_detail_bottom', array( __CLASS__, 'order_panel' ), 20, 3 );
 		add_action( 'usces_action_del_orderdata', array( __CLASS__, 'delete_order_data' ), 20 );
 		add_action( 'usces_action_collective_order_delete_each', array( __CLASS__, 'delete_order_data' ), 20 );
+		add_filter( 'usces_filter_send_order_mail_shipping', array( __CLASS__, 'mail_shipping' ), 20, 3 );
+		add_filter( 'usces_filter_delivery_check', array( __CLASS__, 'delivery_check' ), 20 );
+		add_filter( 'usces_filter_confirm_inform', array( __CLASS__, 'confirm_purchase_form' ), 20, 5 );
+		add_action( 'usces_purchase_validate', array( __CLASS__, 'validate_purchase_consent' ), 1 );
 		if ( ! Settings::enabled() ) {
 			return;
 		}
@@ -27,13 +31,9 @@ final class WelcartIntegration {
 		add_filter( 'usces_filter_cart_check', array( __CLASS__, 'cart_check' ), 20 );
 		add_filter( 'usces_filter_get_available_delivery_method', array( __CLASS__, 'available_delivery_methods' ), 20 );
 		add_filter( 'usces_is_item_zaiko', array( __CLASS__, 'sku_is_purchasable' ), 20, 5 );
-		add_filter( 'usces_filter_delivery_check', array( __CLASS__, 'delivery_check' ), 20 );
 		add_filter( 'usces_filter_confirm_shipping_info', array( __CLASS__, 'confirm_shipping' ), 20 );
 		add_filter( 'usces_filter_confirm_page_notes', array( __CLASS__, 'confirm_notes' ), 20 );
 		add_filter( 'usces_filter_confirm_nextbutton', array( __CLASS__, 'confirm_button_attributes' ), 20 );
-		add_filter( 'usces_filter_confirm_inform', array( __CLASS__, 'confirm_purchase_form' ), 20, 5 );
-		add_filter( 'usces_filter_send_order_mail_shipping', array( __CLASS__, 'mail_shipping' ), 20, 3 );
-		add_action( 'template_redirect', array( __CLASS__, 'validate_purchase_consent' ), 1 );
 	}
 
 	public static function cart_check( $message ) {
@@ -102,31 +102,31 @@ final class WelcartIntegration {
 	}
 
 	public static function mail_shipping( $message, $data, $entry ) {
-		$result = self::$result;
-		if ( ! is_array( $result ) ) {
-			global $wpdb;
-			$order_id = is_array( $data ) && isset( $data['ID'] ) ? absint( $data['ID'] ) : ( is_object( $data ) && isset( $data->ID ) ? absint( $data->ID ) : 0 );
-			if ( $order_id ) {
-				$snapshot = $wpdb->get_var( $wpdb->prepare( 'SELECT snapshot FROM ' . Database::table( 'orders' ) . ' WHERE order_id=%d', $order_id ) );
-				$decoded  = $snapshot ? json_decode( $snapshot, true ) : null;
-				$result   = is_array( $decoded ) && isset( $decoded['result'] ) ? $decoded['result'] : null;
-			}
+		global $wpdb;
+		$order_id = is_array( $data ) && isset( $data['ID'] ) ? absint( $data['ID'] ) : ( is_object( $data ) && isset( $data->ID ) ? absint( $data->ID ) : 0 );
+		if ( ! $order_id ) {
+			return $message;
 		}
-		if ( ! is_array( $result ) ) {
+		$snapshot = $wpdb->get_var( $wpdb->prepare( 'SELECT snapshot FROM ' . Database::table( 'orders' ) . ' WHERE order_id=%d', $order_id ) );
+		$decoded  = json_decode( (string) $snapshot, true );
+		$result   = $decoded['result'] ?? null;
+		if ( ! is_array( $result ) || ! isset( $result['status'], $result['shipping'] ) ) {
 			return $message;
 		}
 		$message .= "\r\n【梱包・配送について】\r\n";
-		if ( 'packed' === $result['status'] && count( $result['boxes'] ) > 1 ) {
-			$message .= 'このご注文は' . count( $result['boxes'] ) . "箱での発送予定です。複数の荷物に分かれて届く場合があります。\r\n";
+		$boxes = isset( $result['boxes'] ) && is_array( $result['boxes'] ) ? count( $result['boxes'] ) : 0;
+		if ( 'packed' === $result['status'] && $boxes > 1 ) {
+			$message .= 'このご注文は' . $boxes . "箱での発送予定です。複数の荷物に分かれて届く場合があります。\r\n";
 		}
 		if ( ! empty( $result['cool'] ) ) {
 			$message .= "このご注文はクール便対象商品を含みます。\r\n";
 		}
 		if ( 'individual' === $result['status'] ) {
 			$message .= "店舗で梱包・配送方法を確認し、必要な場合はご連絡します。\r\n";
-			if ( 'fixed' === Settings::get( 'individual_price_policy' ) ) {
+			$price_policy = $decoded['price_policy'] ?? null;
+			if ( 'fixed' === $price_policy ) {
 				$message .= "ご注文時に表示された送料が確定送料です。\r\n";
-			} else {
+			} elseif ( 'adjust' === $price_policy ) {
 				$message .= "送料差額が生じる場合は、増額前にご連絡して同意を確認します。\r\n";
 			}
 		}
@@ -267,10 +267,23 @@ final class WelcartIntegration {
 		}
 		$cart  = $usces->cart->get_cart();
 		$entry = $usces->cart->get_entry();
-		self::shipping( null, $cart, $entry );
+		if ( is_callable( array( $usces, 'getShippingCharge' ) ) ) {
+			$usces->getShippingCharge( $entry['delivery']['pref'] ?? '', $cart, $entry );
+		} else {
+			self::shipping( null, $cart, $entry );
+		}
 	}
 
 	public static function delivery_check( $message ) {
+		if ( ! Settings::enabled() ) {
+			global $usces;
+			if ( '' === $message && isset( $usces->cart ) && is_callable( array( $usces->cart, 'set_pre_order_id' ) )
+				&& is_callable( array( $usces, 'set_reserve_pre_order_id' ) ) && self::has_pending_non_external_result() ) {
+				$usces->cart->set_pre_order_id( '' );
+				$usces->set_reserve_pre_order_id();
+			}
+			return $message;
+		}
 		self::ensure_result();
 		if ( self::$error ) {
 			$message .= '<div class="sosc-packing-error" role="alert"><strong>配送方法を確認してください。</strong><br>' . esc_html( self::$error->get_error_message() ) . '</div>';
@@ -314,7 +327,7 @@ final class WelcartIntegration {
 			$message .= '<p><label><input type="checkbox" name="sosc_packing_adjust_consent" value="1" id="sosc-packing-adjust-consent"> 上記の送料差額に関する案内を確認しました。</label> <span id="sosc-packing-consent-status" role="status" aria-live="polite"></span></p>';
 			$ajax_url = admin_url( 'admin-ajax.php' );
 			$nonce    = wp_create_nonce( 'sosc_packing_checkout_consent' );
-			$message .= '<script>(function(){var url=' . wp_json_encode( $ajax_url ) . ',nonce=' . wp_json_encode( $nonce ) . ';function init(){var c=document.getElementById("sosc-packing-adjust-consent"),b=document.getElementById("purchase_button"),h=document.querySelector("#purchase_form input[name=sosc_packing_adjust_consent]"),s=document.getElementById("sosc-packing-consent-status"),requestId=0;if(!c||!b||!h){return;}function disable(){h.value="";b.disabled=true;b.setAttribute("aria-disabled","true");}function sync(){var current=++requestId;disable();if(!c.checked){if(s){s.textContent="";}return;}if(s){s.textContent="確認を記録しています…";}var body=new URLSearchParams({action:"sosc_packing_checkout_consent",nonce:nonce});fetch(url,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/x-www-form-urlencoded;charset=UTF-8"},body:body.toString()}).then(function(r){return r.json();}).then(function(r){if(current!==requestId||!c.checked){return;}if(!r.success){throw new Error();}h.value="1";b.disabled=false;b.setAttribute("aria-disabled","false");if(s){s.textContent="確認済み";}}).catch(function(){if(current!==requestId){return;}c.checked=false;disable();if(s){s.textContent="確認を記録できませんでした。再度お試しください。";}});}c.addEventListener("change",sync);disable();}if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",init);}else{init();}}());</script>';
+			$message .= '<script>(function(){var url=' . wp_json_encode( $ajax_url ) . ',nonce=' . wp_json_encode( $nonce ) . ',quote=' . wp_json_encode( self::current_confirmation_quote() ) . ';function init(){var c=document.getElementById("sosc-packing-adjust-consent"),b=document.getElementById("purchase_button"),h=document.querySelector("#purchase_form input[name=sosc_packing_adjust_consent]"),s=document.getElementById("sosc-packing-consent-status"),requestId=0;if(!c||!b||!h){return;}function disable(){h.value="";b.disabled=true;b.setAttribute("aria-disabled","true");}function sync(){var current=++requestId;disable();if(!c.checked){if(s){s.textContent="";}return;}if(s){s.textContent="確認を記録しています…";}var body=new URLSearchParams({action:"sosc_packing_checkout_consent",nonce:nonce,quote:quote});fetch(url,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/x-www-form-urlencoded;charset=UTF-8"},body:body.toString()}).then(function(r){if(r.status===409){throw new Error("quote_changed");}return r.json();}).then(function(r){if(current!==requestId||!c.checked){return;}if(!r.success){throw new Error();}h.value="1";b.disabled=false;b.setAttribute("aria-disabled","false");if(s){s.textContent="確認済み";}}).catch(function(error){if(current!==requestId){return;}c.checked=false;disable();if(s){s.textContent=error.message==="quote_changed"?"画面を開き直し、送料条件をご確認ください。":"確認を記録できませんでした。再度お試しください。";}});}c.addEventListener("change",sync);disable();}if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",init);}else{init();}}());</script>';
 		} else {
 			$message .= '<p><strong>確認画面に表示された送料が確定送料です。</strong></p>';
 		}
@@ -324,15 +337,25 @@ final class WelcartIntegration {
 
 	public static function record_checkout_consent() {
 		check_ajax_referer( 'sosc_packing_checkout_consent', 'nonce' );
-		global $wpdb, $usces;
-		if ( ! Settings::enabled() || ! isset( $usces ) || ! method_exists( $usces, 'get_current_pre_order_id' ) ) {
+		global $wpdb;
+		if ( ! Settings::enabled() ) {
 			wp_send_json_error( array( 'message' => 'packing_unavailable' ), 409 );
 		}
-		$pre_order_id = $usces->get_current_pre_order_id();
-		$row          = $pre_order_id ? $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . Database::table( 'orders' ) . ' WHERE pre_order_id=%s AND status=%s', $pre_order_id, 'temporary' ) ) : null;
-		$snapshot     = $row ? json_decode( $row->snapshot, true ) : null;
+		$pre_order_id = self::current_pre_order_id();
+		$row          = $pre_order_id ? $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . Database::table( 'orders' ) . ' WHERE pre_order_id=%s AND status=%s AND order_id IS NULL', $pre_order_id, 'temporary' ) ) : null;
+		$snapshot     = $row ? json_decode( (string) $row->snapshot, true ) : null;
 		if ( ! $row || ! is_array( $snapshot ) || empty( $snapshot['price_policy'] ) || 'adjust' !== $snapshot['price_policy'] || empty( $snapshot['result']['status'] ) || 'individual' !== $snapshot['result']['status'] ) {
 			wp_send_json_error( array( 'message' => 'consent_target_missing' ), 409 );
+		}
+		$revision = (int) ( $snapshot['setting_revision'] ?? 0 );
+		$quote    = isset( $_POST['quote'] ) && is_string( $_POST['quote'] ) ? sanitize_key( wp_unslash( $_POST['quote'] ) ) : '';
+		$context  = $snapshot['checkout_context'] ?? '';
+		if ( Settings::revision() !== $revision || '' === $context || self::checkout_context() !== $context
+			|| self::confirmation_quote( $pre_order_id, $context, $snapshot['result'], $revision, $snapshot['price_policy'] ) !== $quote ) {
+			wp_send_json_error( array( 'message' => 'consent_quote_changed' ), 409 );
+		}
+		if ( ! empty( $row->checkout_consented_at ) && ! empty( $snapshot['checkout_consent_at'] ) ) {
+			wp_send_json_success();
 		}
 		$now                             = Database::now();
 		$snapshot['checkout_consent_at'] = gmdate( 'c' );
@@ -351,9 +374,11 @@ final class WelcartIntegration {
 				'id'          => $row->id,
 				'fingerprint' => $row->fingerprint,
 				'status'      => 'temporary',
+				'snapshot'    => $row->snapshot,
+				'order_id'    => null,
 			),
 			array( '%s', '%s', '%s' ),
-			array( '%d', '%s', '%s' )
+			array( '%d', '%s', '%s', '%s', '%d' )
 		);
 		if ( 1 !== $updated ) {
 			wp_send_json_error( array( 'message' => 'consent_save_failed' ), 500 );
@@ -362,12 +387,20 @@ final class WelcartIntegration {
 	}
 
 	public static function confirm_purchase_form( $html, $payments, $acting_flag, $rand, $purchase_disabled ) {
-		self::ensure_result();
-		if ( ! is_array( self::$result ) || 'individual' !== self::$result['status'] || 'adjust' !== Settings::get( 'individual_price_policy' ) ) {
-			return $html;
+		$enabled = Settings::enabled();
+		if ( $enabled ) {
+			self::ensure_result();
 		}
-		$field = '<input type="hidden" name="sosc_packing_adjust_consent" value="">';
-		return preg_replace( '/(<form\b[^>]*>)/i', '$1' . $field, $html, 1 );
+		$has_result = $enabled && is_array( self::$result );
+		$mode       = $has_result ? '1' : 'standard';
+		$fields     = '' === $acting_flag ? '<input type="hidden" name="sosc_packing_confirmed" value="' . $mode . '">' : '';
+		if ( '' === $acting_flag && $has_result ) {
+			$fields .= '<input type="hidden" name="sosc_packing_quote" value="' . self::current_confirmation_quote() . '">';
+		}
+		if ( $has_result && 'individual' === self::$result['status'] && 'adjust' === Settings::get( 'individual_price_policy' ) ) {
+			$fields .= '<input type="hidden" name="sosc_packing_adjust_consent" value="">';
+		}
+		return '' === $fields ? $html : preg_replace( '/(<form\b[^>]*>)/i', '$1' . $fields, $html, 1 );
 	}
 
 	public static function confirm_button_attributes( $attributes ) {
@@ -382,13 +415,38 @@ final class WelcartIntegration {
 		if ( 'POST' !== strtoupper( isset( $_SERVER['REQUEST_METHOD'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) : '' ) || ! self::is_purchase_request() ) {
 			return;
 		}
+		$confirmed = isset( $_POST['sosc_packing_confirmed'] ) && is_string( $_POST['sosc_packing_confirmed'] )
+			? sanitize_key( wp_unslash( $_POST['sosc_packing_confirmed'] ) ) : '';
+		if ( ! Settings::enabled() ) {
+			if ( '1' === $confirmed || self::has_pending_non_external_result() ) {
+				self::require_shipping_reconfirmation();
+			}
+			return;
+		}
 		self::ensure_result();
+		if ( self::$error ) {
+			wp_die(
+				esc_html( self::$error->get_error_message() ),
+				esc_html__( '配送方法を確認してください', 'so-short-code' ),
+				array( 'response' => 400, 'back_link' => true )
+			);
+		}
+		if ( 'standard' === $confirmed && is_array( self::$result ) ) {
+			self::require_shipping_reconfirmation();
+		}
+		if ( '1' === $confirmed ) {
+			$quote = isset( $_POST['sosc_packing_quote'] ) && is_string( $_POST['sosc_packing_quote'] )
+				? sanitize_key( wp_unslash( $_POST['sosc_packing_quote'] ) ) : '';
+			if ( '' === $quote || ! is_array( self::$result ) || self::current_confirmation_quote() !== $quote ) {
+				self::require_shipping_reconfirmation();
+			}
+		}
 		if ( ! is_array( self::$result ) || 'individual' !== self::$result['status'] || 'adjust' !== Settings::get( 'individual_price_policy' ) ) {
 			return;
 		}
-		global $wpdb, $usces;
-		$pre_order_id = isset( $usces ) && method_exists( $usces, 'get_current_pre_order_id' ) ? $usces->get_current_pre_order_id() : '';
-		$recorded     = $pre_order_id && self::$fingerprint ? $wpdb->get_var( $wpdb->prepare( 'SELECT checkout_consented_at FROM ' . Database::table( 'orders' ) . ' WHERE pre_order_id=%s AND status=%s AND fingerprint=%s', $pre_order_id, 'temporary', self::$fingerprint ) ) : '';
+		global $wpdb;
+		$pre_order_id = self::current_pre_order_id();
+		$recorded     = $pre_order_id && self::$fingerprint ? $wpdb->get_var( $wpdb->prepare( 'SELECT checkout_consented_at FROM ' . Database::table( 'orders' ) . ' WHERE pre_order_id=%s AND status=%s AND fingerprint=%s AND order_id IS NULL', $pre_order_id, 'temporary', self::$fingerprint ) ) : '';
 		if ( empty( $_POST['sosc_packing_adjust_consent'] ) || '1' !== sanitize_text_field( wp_unslash( $_POST['sosc_packing_adjust_consent'] ) ) || ! $recorded ) {
 			wp_die(
 				esc_html__( '送料差額に関する案内を確認し、チェックを入れてから注文を確定してください。', 'so-short-code' ),
@@ -399,6 +457,74 @@ final class WelcartIntegration {
 				)
 			);
 		}
+	}
+
+	private static function current_confirmation_quote() {
+		$pre_order_id = self::current_pre_order_id();
+		$context      = self::checkout_context();
+		return $pre_order_id && $context
+			? self::confirmation_quote( $pre_order_id, $context, self::$result, Settings::revision(), Settings::get( 'individual_price_policy' ) )
+			: '';
+	}
+
+	private static function current_pre_order_id() {
+		global $usces;
+		return isset( $usces ) && is_callable( array( $usces, 'get_current_pre_order_id' ) ) ? (string) $usces->get_current_pre_order_id() : '';
+	}
+
+	private static function checkout_context() {
+		global $usces;
+		if ( ! isset( $usces->cart ) ) {
+			return '';
+		}
+		$items = array();
+		foreach ( $usces->cart->get_cart() as $row ) {
+			$items[] = wp_json_encode( array( (int) ( $row['post_id'] ?? 0 ), urldecode( (string) ( $row['sku'] ?? '' ) ), (int) ( $row['quantity'] ?? 0 ) ) );
+		}
+		sort( $items, SORT_STRING );
+		$entry   = $usces->cart->get_entry();
+		$country = ! empty( $entry['delivery']['country'] ) ? $entry['delivery']['country'] : ( ! empty( $entry['customer']['country'] ) ? $entry['customer']['country'] : 'JP' );
+		$pref    = ! empty( $entry['delivery']['pref'] ) ? $entry['delivery']['pref'] : ( $entry['customer']['pref'] ?? '' );
+		return hash( 'sha256', wp_json_encode( array( $items, $country, $pref ) ) );
+	}
+
+	private static function confirmation_quote( $pre_order_id, $context, $result, $revision, $price_policy ) {
+		$box_count    = isset( $result['boxes'] ) && is_array( $result['boxes'] ) ? count( $result['boxes'] ) : 0;
+		return hash(
+			'sha256',
+			wp_json_encode(
+				array(
+					$pre_order_id,
+					$context,
+					$revision,
+					$result['status'],
+					(float) ( $result['shipping'] ?? 0 ),
+					$box_count,
+					! empty( $result['cool'] ),
+					! empty( $result['free_shipping'] ),
+					'individual' === $result['status'] ? $price_policy : '',
+				)
+			)
+		);
+	}
+
+	private static function require_shipping_reconfirmation() {
+		$message = esc_html__( '送料計算方法が変更されました。カートに戻り、送料と注文内容を再確認してください。', 'so-short-code' );
+		if ( defined( 'USCES_CART_URL' ) ) {
+			$message .= ' <a href="' . esc_url( USCES_CART_URL ) . '">' . esc_html__( 'カートに戻る', 'so-short-code' ) . '</a>';
+		}
+		wp_die( $message, esc_html__( '確認が必要です', 'so-short-code' ), array( 'response' => 409 ) );
+	}
+
+	private static function has_pending_non_external_result() {
+		global $wpdb;
+		$pre_order_id = self::current_pre_order_id();
+		if ( ! $pre_order_id ) {
+			return false;
+		}
+		$snapshot = $wpdb->get_var( $wpdb->prepare( 'SELECT snapshot FROM ' . Database::table( 'orders' ) . ' WHERE pre_order_id=%s AND status=%s AND order_id IS NULL', $pre_order_id, 'temporary' ) );
+		$decoded  = json_decode( (string) $snapshot, true );
+		return false === ( $decoded['external_payment'] ?? null ) && isset( $decoded['result'] );
 	}
 
 	private static function is_purchase_request() {
@@ -412,7 +538,7 @@ final class WelcartIntegration {
 
 	private static function save_temporary( $result, $fingerprint ) {
 		global $wpdb, $usces;
-		$pre_order_id = method_exists( $usces, 'get_current_pre_order_id' ) ? $usces->get_current_pre_order_id() : null;
+		$pre_order_id = self::current_pre_order_id();
 		if ( ! $pre_order_id ) {
 			return true;
 		}
@@ -424,18 +550,29 @@ final class WelcartIntegration {
 			'schema_version'   => 1,
 			'library_version'  => '3.12.1',
 			'setting_revision' => Settings::revision(),
+			'checkout_context' => self::checkout_context(),
 			'price_policy'     => Settings::get( 'individual_price_policy' ),
 			'payment_name'     => isset( $entry['order']['payment_name'] ) ? sanitize_text_field( $entry['order']['payment_name'] ) : '',
 			'external_payment' => $external,
 			'result'           => $result,
 			'created_at'       => gmdate( 'c' ),
 		);
+		$existing     = $wpdb->get_row( $wpdb->prepare( 'SELECT id,fingerprint,status,checkout_consented_at,snapshot FROM ' . Database::table( 'orders' ) . ' WHERE pre_order_id=%s', $pre_order_id ) );
+		$consented_at = null;
+		if ( $existing && $existing->checkout_consented_at && hash_equals( (string) $existing->fingerprint, (string) $fingerprint ) ) {
+			$previous = json_decode( (string) $existing->snapshot, true );
+			if ( isset( $previous['result']['status'], $previous['setting_revision'], $previous['price_policy'], $previous['checkout_context'] )
+				&& self::confirmation_quote( $pre_order_id, $previous['checkout_context'], $previous['result'], (int) $previous['setting_revision'], $previous['price_policy'] )
+					=== self::confirmation_quote( $pre_order_id, $snapshot['checkout_context'], $result, $snapshot['setting_revision'], $snapshot['price_policy'] ) ) {
+				$consented_at                   = $existing->checkout_consented_at;
+				$snapshot['checkout_consent_at'] = $previous['checkout_consent_at'] ?? $consented_at;
+			}
+		}
 		$encoded_snapshot = Database::encode_json( $snapshot );
 		if ( is_wp_error( $encoded_snapshot ) ) {
 			Database::log( $encoded_snapshot->get_error_code(), array(), 'error' );
 			return false;
 		}
-		$existing = $wpdb->get_row( $wpdb->prepare( 'SELECT id,fingerprint,status,checkout_consented_at,created_at FROM ' . Database::table( 'orders' ) . ' WHERE pre_order_id=%s', $pre_order_id ) );
 		$data     = array(
 			'pre_order_id'     => $pre_order_id,
 			'origin'           => 'checkout',
@@ -462,7 +599,7 @@ final class WelcartIntegration {
 				);
 				return false;
 			}
-			$data['checkout_consented_at'] = hash_equals( (string) $existing->fingerprint, (string) $fingerprint ) ? $existing->checkout_consented_at : null;
+			$data['checkout_consented_at'] = $consented_at;
 			$updated                       = $wpdb->update(
 				Database::table( 'orders' ),
 				$data,
@@ -470,6 +607,7 @@ final class WelcartIntegration {
 					'id'          => $existing->id,
 					'status'      => 'temporary',
 					'fingerprint' => $existing->fingerprint,
+					'snapshot'    => $existing->snapshot,
 				)
 			);
 			if ( 1 === $updated ) {
@@ -633,11 +771,14 @@ final class WelcartIntegration {
 		global $wpdb;
 		$order_id = isset( $data['ID'] ) ? absint( $data['ID'] ) : ( isset( $data['order_id'] ) ? absint( $data['order_id'] ) : 0 );
 		$row      = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . Database::table( 'orders' ) . ' WHERE order_id=%d', $order_id ) );
+		$snapshot = $row ? json_decode( (string) $row->snapshot, true ) : null;
+		if ( ! isset( $snapshot['result'] ) && ! Settings::enabled() ) {
+			return;
+		}
 		echo '<tr><td class="label">箱詰め結果</td><td colspan="3">';
-		if ( ! $row ) {
+		if ( ! $row || ( 'uncalculated' === $row->status && ! isset( $snapshot['result'] ) ) ) {
 			echo '<strong>箱詰め未計算</strong>（手動受注・復旧受注等の可能性があります）';
 		} else {
-			$snapshot = json_decode( $row->snapshot, true );
 			echo '<strong>' . esc_html( $row->status ) . '</strong>　送料: ' . esc_html( $row->shipping_total );
 			if ( $row->individual_state ) {
 				echo '<br>個別対応: ' . esc_html( $row->individual_state ) . ' / 理由: ' . esc_html( $row->reason_code );

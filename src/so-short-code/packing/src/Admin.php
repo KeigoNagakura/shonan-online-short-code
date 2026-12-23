@@ -405,11 +405,18 @@ final class Admin {
 		$contacted            = empty( $_POST['contacted'] ) ? null : ( $row->contacted_at ?: Database::now() );
 		$consented            = empty( $_POST['consented'] ) ? null : ( $row->consented_at ?: Database::now() );
 		$adjustment_completed = empty( $_POST['adjustment_completed'] ) ? null : ( $row->adjustment_completed_at ?: Database::now() );
-		if ( 'fixed' === Settings::get( 'individual_price_policy' ) && 'charged' === $diff ) {
-			return new \WP_Error( 'fixed_policy_charge', '確定送料方式では追加請求完了を選択できません。店舗負担等を選択してください。' );
-		}
-		if ( 'done' === $state && 'adjust' === Settings::get( 'individual_price_policy' ) && 'charged' === $diff && ( ! $contacted || ! $consented || ! $adjustment_completed ) ) {
-			return new \WP_Error( 'adjustment_incomplete', '追加請求で対応済みにするには、購入者への連絡、同意、決済手続完了をすべて確認してください。' );
+		if ( 'charged' === $diff ) {
+			$snapshot     = json_decode( (string) $row->snapshot, true );
+			$price_policy = $snapshot['price_policy'] ?? null;
+			if ( 'fixed' === $price_policy ) {
+				return new \WP_Error( 'fixed_policy_charge', '確定送料方式では追加請求完了を選択できません。店舗負担等を選択してください。' );
+			}
+			if ( 'adjust' !== $price_policy ) {
+				return new \WP_Error( 'order_price_policy_missing', '注文時の送料方針を確認できないため、追加請求完了を記録できません。' );
+			}
+			if ( 'done' === $state && ( ! $contacted || ! $consented || ! $adjustment_completed ) ) {
+				return new \WP_Error( 'adjustment_incomplete', '追加請求で対応済みにするには、購入者への連絡、同意、決済手続完了をすべて確認してください。' );
+			}
 		}
 		if ( 'done' === $state && 'refunded' === $diff && ! $adjustment_completed ) {
 			return new \WP_Error( 'refund_incomplete', '返金で対応済みにするには、差額決済・返金手続完了を確認してください。' );
