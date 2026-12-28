@@ -41,15 +41,16 @@ final class PdfTemplate {
 			'' !== $company ? $company . ' 御中' : '',
 			'' !== $name ? $name . ' 様' : '',
 		) );
-		$seller = self::lines( array(
-			get_option( 'blogname' ),
-			$options['company_name'] ?? '',
+		$store_name = get_option( 'blogname' );
+		$company_name = $options['company_name'] ?? '';
+		$seller_names = $stamp ? array( $company_name, $store_name ) : array( $store_name, $company_name );
+		$seller = self::lines( array_merge( $seller_names, array(
 			$options['zip_code'] ?? '',
 			$options['address1'] ?? '',
 			$options['address2'] ?? '',
 			empty( $options['tel_number'] ) ? '' : 'TEL ' . $options['tel_number'],
 			empty( $options['business_registration_number'] ) ? '' : '登録番号 ' . $options['business_registration_number'],
-		) );
+		) ) );
 		$order_date = self::calendar_date( $order['date'] );
 		$receipt_date = 'receipt' === $type ? self::calendar_date( $usces->get_order_meta_value( 'receipted_date', $order['ID'] ) ) : '';
 		$order_info = self::lines( array(
@@ -57,17 +58,26 @@ final class PdfTemplate {
 			'' !== $order_date ? '注文日 ' . $order_date : '',
 			'' !== $receipt_date ? '入金日 ' . $receipt_date : '',
 		) );
-		$pdf->writeHTML(
-			'<h1 style="color:#15384a">' . self::escape( $title ) . '</h1>'
-			. '<p>' . $order_info . '</p>'
-			. '<table cellpadding="5"><tr><td width="55%">' . $recipient . '</td><td width="45%">' . $seller . '</td></tr></table>',
-			true, false, true, false, ''
-		);
+		$heading = '<h1 style="color:#15384a">' . self::escape( $title ) . '</h1>'
+			. '<p>' . $order_info . '</p>';
 		if ( $stamp ) {
-			if ( false === $pdf->Image( $stamp, 176, '', 16, 16, '', '', '', false, 300, '', false, false, 0, true ) ) {
+			$pdf->writeHTML( $heading, true, false, true, false, '' );
+			$heading = '';
+			$stamp_page = $pdf->getPage();
+			// Keep even very shallow images within the first seller text line.
+			$stamp_y = $pdf->GetY() + 4;
+			$image = $pdf->Image( '@' . self::stamp_image_data( $stamp ), 176, $stamp_y, 16, 16, '', '', '', false, 300, '', false, false, 0, 'LT' );
+			if ( ! is_int( $image ) ) {
 				throw new \RuntimeException( 'The stamp image could not be rendered.' );
 			}
-			$pdf->Ln( 18 );
+		}
+		$seller_width = $stamp ? '34%' : '45%';
+		$pdf->writeHTML(
+			$heading . '<table cellpadding="5"><tr><td width="55%">' . $recipient . '</td><td width="' . $seller_width . '">' . $seller . '</td></tr></table>',
+			true, false, true, false, ''
+		);
+		if ( $stamp && $pdf->getPage() === $stamp_page ) {
+			$pdf->SetY( max( $pdf->GetY(), $stamp_y + 18 ) );
 		}
 		if ( 'nohin' === $type && ! $ship_to && $has_delivery ) {
 			$pdf->writeHTML( '<p>配送先<br>' . self::lines( array(
@@ -197,6 +207,80 @@ final class PdfTemplate {
 		) ) . '</p>' );
 
 		return $pdf->Output( '', 'S' );
+	}
+
+	private static function stamp_image_data( $path ) {
+		// Give TCPDF the bytes so its cache cleanup does not own the attachment.
+		$data = @file_get_contents( $path, false, null, 0, Download::STAMP_MAX_BYTES + 1 );
+		if ( false === $data || '' === $data ) {
+			throw new \RuntimeException( 'The stamp image could not be read.' );
+		}
+		$mime = strlen( $data ) <= Download::STAMP_MAX_BYTES ? Download::stamp_image_mime( @getimagesizefromstring( $data ) ) : false;
+		if ( false === $mime ) {
+			throw new \RuntimeException( 'The stamp image data is invalid or exceeds the document limits.' );
+		}
+		$temporary = tempnam( get_temp_dir(), 'sosc-stamp-' );
+		if ( false === $temporary ) {
+			throw new \RuntimeException( 'The temporary stamp image could not be created.' );
+		}
+		$jpeg_path = $temporary . '.jpg';
+		try {
+			// Decode the same bytes that will be rendered, since the attachment can also be replaced on disk.
+			if ( strlen( $data ) !== file_put_contents( $temporary, $data ) ) {
+				throw new \RuntimeException( 'The temporary stamp image could not be written.' );
+			}
+			$editor = wp_get_image_editor( $temporary );
+			if ( is_wp_error( $editor ) ) {
+				throw new \RuntimeException( 'The stamp image data could not be decoded.' );
+			}
+			if ( 'image/jpeg' !== $mime || ! function_exists( 'exif_read_data' ) ) {
+				return $data;
+			}
+			$exif = @exif_read_data( $temporary );
+			$orientation = (int) ( $exif['Orientation'] ?? 1 );
+			if ( $orientation < 2 || $orientation > 8 ) {
+				return $data;
+			}
+			// The browser preview honors EXIF even when upload-time rotation is disabled.
+			$preview_orientation = static function ( $value, $filename ) use ( $orientation, $temporary ) {
+				return $filename === $temporary ? $orientation : $value;
+			};
+			add_filter( 'wp_image_maybe_exif_rotate', $preview_orientation, PHP_INT_MAX, 2 );
+			try {
+				$rotated = $editor->maybe_exif_rotate();
+			} finally {
+				remove_filter( 'wp_image_maybe_exif_rotate', $preview_orientation, PHP_INT_MAX );
+			}
+			if ( is_wp_error( $rotated ) ) {
+				throw new \RuntimeException( 'The stamp image orientation could not be applied.' );
+			}
+			if ( ! $rotated ) {
+				return $data;
+			}
+			// Media conversion policies must not change the format of this temporary PDF asset.
+			$keep_jpeg = static function ( $formats, $filename ) use ( $jpeg_path ) {
+				if ( $filename === $jpeg_path ) {
+					unset( $formats['image/jpeg'] );
+				}
+				return $formats;
+			};
+			add_filter( 'image_editor_output_format', $keep_jpeg, PHP_INT_MAX, 2 );
+			try {
+				$saved = $editor->save( $jpeg_path, 'image/jpeg' );
+			} finally {
+				remove_filter( 'image_editor_output_format', $keep_jpeg, PHP_INT_MAX );
+			}
+			$normalized = is_wp_error( $saved ) ? false : @file_get_contents( $saved['path'] );
+			if ( false === $normalized || '' === $normalized ) {
+				throw new \RuntimeException( 'The corrected stamp image could not be read.' );
+			}
+			return $normalized;
+		} finally {
+			if ( is_file( $jpeg_path ) ) {
+				unlink( $jpeg_path );
+			}
+			unlink( $temporary );
+		}
 	}
 
 	private static function new_pdf() {

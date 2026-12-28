@@ -29,7 +29,8 @@ if ( 'engine_error' === $case ) {
 $path = $args[1] ?? '';
 $tax_cases = array( 'tax_snapshot', 'tax_snapshot_missing', 'tax_snapshot_conflict' );
 $delivery_cases = array( 'delivery', 'delivery_separate', 'delivery_international', 'delivery_address_only', 'delivery_custom_recipient' );
-if ( ! in_array( $case, array_merge( $tax_cases, $delivery_cases, array( 'estimate', 'receipt', 'long', 'blank_lines', 'nested', 'inclusive', 'many', 'adjusted_tax', 'legacy_condition', 'legacy_rate', 'partial_details' ) ), true )
+$stamp_cases = array( 'stamp_wide', 'stamp_exif' );
+if ( ! in_array( $case, array_merge( $tax_cases, $delivery_cases, $stamp_cases, array( 'estimate', 'receipt', 'long', 'blank_lines', 'nested', 'inclusive', 'many', 'adjusted_tax', 'legacy_condition', 'legacy_rate', 'partial_details', 'stamp_corrupt' ) ), true )
 	|| ! $path || '.pdf' !== substr( $path, -4 ) || file_exists( $path ) ) {
 	throw new RuntimeException( 'Expected a supported case and an unused PDF output path.' );
 }
@@ -62,7 +63,41 @@ $data = (object) array(
 		'total_full_price' => 1100, 'payment_name' => '銀行振込',
 	),
 );
-if ( 'long' === $case ) {
+if ( 'stamp_corrupt' === $case ) {
+	$stamp = tempnam( sys_get_temp_dir(), 'sosc-layout-stamp-' );
+	if ( false === $stamp ) {
+		throw new RuntimeException( 'Could not create corrupt stamp fixture.' );
+	}
+	try {
+		ob_start();
+		imagepng( imagecreatetruecolor( 80, 80 ) );
+		$png = ob_get_clean();
+		$corrupt_cases = array(
+			'The stamp image data is invalid or exceeds the document limits.' => "\x89PNG\r\n\x1a\ntruncated data",
+			'The stamp image data could not be decoded.' => substr( $png, 0, 33 ),
+		);
+		foreach ( $corrupt_cases as $expected => $bytes ) {
+			if ( false === file_put_contents( $stamp, $bytes ) ) {
+				throw new RuntimeException( 'Could not write corrupt stamp fixture.' );
+			}
+			try {
+				ShonanOnline\ShortCode\Documents\PdfTemplate::render( $data, 'bill', '', '', $stamp, '00000000' );
+			} catch ( RuntimeException $error ) {
+				if ( $expected !== $error->getMessage() || ! is_file( $stamp ) ) {
+					throw $error;
+				}
+				continue;
+			}
+			throw new RuntimeException( 'Expected the corrupt stamp to prevent PDF generation.' );
+		}
+		echo "Corrupt stamps were rejected and their sources were preserved.\n";
+		return;
+	} finally {
+		if ( is_file( $stamp ) ) {
+			unlink( $stamp );
+		}
+	}
+} elseif ( 'long' === $case ) {
 	$lines = array();
 	for ( $line = 1; $line <= 150; ++$line ) {
 		$lines[] = sprintf( 'LINE%03d ', $line ) . str_repeat( '検証', 22 );
@@ -115,7 +150,39 @@ set_error_handler( static function ( $severity, $message, $file, $line ) {
 	return false;
 } );
 $transaction = false;
+$stamp = null;
+$webp_conversion = null;
+$upload_rotation = null;
 try {
+	if ( in_array( $case, $stamp_cases, true ) ) {
+		$usces->options['company_name'] = '印影検証株式会社';
+		add_filter( 'pre_option_blogname', static function () {
+			return str_repeat( '折り返す店舗名', 15 );
+		} );
+		$stamp = tempnam( sys_get_temp_dir(), 'sosc-layout-stamp-' );
+		$image = 'stamp_wide' === $case ? imagecreatetruecolor( 2000, 1 ) : imagecreatetruecolor( 240, 120 );
+		if ( false === $stamp || ! imagejpeg( $image, $stamp ) ) {
+			throw new RuntimeException( 'Could not create fixture stamp.' );
+		}
+		if ( 'stamp_exif' === $case ) {
+			// EXIF Orientation 6 rotates the stored landscape pixels into a portrait.
+			$exif = "Exif\0\0II" . pack( 'vVv', 42, 8, 1 ) . pack( 'vvVvvV', 274, 3, 1, 6, 0, 0 );
+			$jpeg = file_get_contents( $stamp );
+			if ( false === file_put_contents( $stamp, substr( $jpeg, 0, 2 ) . "\xff\xe1" . pack( 'n', strlen( $exif ) + 2 ) . $exif . substr( $jpeg, 2 ) ) ) {
+				throw new RuntimeException( 'Could not write fixture orientation.' );
+			}
+			$webp_conversion = static function ( $formats ) {
+				$formats['image/jpeg'] = 'image/webp';
+				return $formats;
+			};
+			add_filter( 'image_editor_output_format', $webp_conversion );
+			$upload_rotation = static function () {
+				return 1;
+			};
+			add_filter( 'wp_image_maybe_exif_rotate', $upload_rotation );
+		}
+		$stamp_hash = hash_file( 'sha256', $stamp );
+	}
 	if ( in_array( $case, $tax_cases, true ) ) {
 		global $wpdb;
 		$table = $wpdb->prefix . 'usces_ordercart_meta';
@@ -144,8 +211,27 @@ try {
 	}
 	$company = 'delivery_custom_recipient' === $case ? '指定会社' : '';
 	$name = 'delivery_custom_recipient' === $case ? '指定名' : '';
-	$pdf = ShonanOnline\ShortCode\Documents\PdfTemplate::render( $data, $type, $company, $name, null, '00000000' );
+	$pdf = ShonanOnline\ShortCode\Documents\PdfTemplate::render( $data, $type, $company, $name, $stamp, '00000000' );
+	if ( $stamp && ( ! is_file( $stamp ) || hash_file( 'sha256', $stamp ) !== $stamp_hash ) ) {
+		throw new RuntimeException( 'Rendering changed or removed the source stamp.' );
+	}
+	if ( $webp_conversion && ( false === strpos( $pdf, '/DCTDecode' )
+		|| 'image/webp' !== ( wp_get_image_editor_output_format( 'upload.jpg', 'image/jpeg' )['image/jpeg'] ?? null ) ) ) {
+		throw new RuntimeException( 'The PDF stamp must stay JPEG without changing the media conversion policy.' );
+	}
+	if ( $upload_rotation && 1 !== apply_filters( 'wp_image_maybe_exif_rotate', 6, 'upload.jpg' ) ) {
+		throw new RuntimeException( 'The PDF stamp must not change the upload rotation policy.' );
+	}
 } finally {
+	if ( $upload_rotation ) {
+		remove_filter( 'wp_image_maybe_exif_rotate', $upload_rotation );
+	}
+	if ( $webp_conversion ) {
+		remove_filter( 'image_editor_output_format', $webp_conversion );
+	}
+	if ( $stamp && is_file( $stamp ) ) {
+		unlink( $stamp );
+	}
 	if ( $transaction ) {
 		$wpdb->query( 'ROLLBACK' );
 	}
