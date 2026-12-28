@@ -17,9 +17,9 @@ if ( 'create' === $mode ) {
         'order_email' => $email, 'order_name1' => 'テスト', 'order_name2' => '注文',
         'order_pref' => '東京都', 'order_address1' => 'テスト住所', 'order_tel' => '0000000000',
         'order_delivery_time' => '', 'order_payment_name' => '銀行振込',
-        'order_date' => current_time( 'mysql' ), 'order_status' => 'new',
+        'order_date' => current_time( 'mysql' ), 'order_status' => '',
         'order_cart' => maybe_serialize( array() ), 'order_delivery' => maybe_serialize( array() ),
-        'order_condition' => maybe_serialize( array( 'tax_display' => 'activate', 'tax_target' => 'all', 'tax_mode' => 'exclude', 'tax_rate' => 10, 'applicable_taxrate' => 'standard' ) ),
+        'order_condition' => maybe_serialize( array( 'tax_display' => 'activate', 'tax_target' => 'all', 'tax_mode' => 'exclude', 'tax_method' => 'cutting', 'tax_rate' => 10, 'applicable_taxrate' => 'standard' ) ),
         'order_item_total_price' => 1000, 'order_tax' => 100,
         'order_note' => $marker,
     ) );
@@ -47,7 +47,7 @@ if ( 'create' === $mode ) {
     echo "order=$id product=$product page=$page email=$email url=" . get_permalink( $page ) . PHP_EOL;
 } elseif ( 'paid' === $mode ) {
     if ( ! $owned ) { WP_CLI::error( 'Owned document fixture is missing.' ); }
-    if ( false === $wpdb->update( $table, array( 'order_status' => 'new,receipted' ), array( 'ID' => $id ) ) ) { throw new RuntimeException( $wpdb->last_error ); }
+    if ( false === $wpdb->update( $table, array( 'order_status' => 'receipted' ), array( 'ID' => $id ) ) ) { throw new RuntimeException( $wpdb->last_error ); }
     echo "paid=$id" . PHP_EOL;
 } elseif ( 'reduced' === $mode ) {
     if ( ! $owned ) { WP_CLI::error( 'Owned document fixture is missing.' ); }
@@ -58,7 +58,7 @@ if ( 'create' === $mode ) {
         if ( false === $wpdb->insert( $wpdb->prefix . 'usces_ordercart_meta', array( 'cart_id' => $cart_id, 'meta_type' => 'taxrate', 'meta_key' => 'reduced', 'meta_value' => '' ) ) ) { throw new RuntimeException( $wpdb->last_error ); }
     }
     if ( false === $wpdb->update( $table, array(
-        'order_condition' => maybe_serialize( array( 'tax_display' => 'activate', 'tax_target' => 'all', 'tax_mode' => 'exclude', 'tax_rate' => 10, 'tax_rate_reduced' => 8, 'applicable_taxrate' => 'reduced' ) ),
+        'order_condition' => maybe_serialize( array( 'tax_display' => 'activate', 'tax_target' => 'all', 'tax_mode' => 'exclude', 'tax_method' => 'cutting', 'tax_rate' => 10, 'tax_rate_reduced' => 8, 'applicable_taxrate' => 'reduced' ) ),
         'order_tax' => 80,
     ), array( 'ID' => $id ) ) ) { throw new RuntimeException( $wpdb->last_error ); }
     echo "reduced=$id" . PHP_EOL;

@@ -70,7 +70,7 @@ final class Admin {
 		<header class="sosc-manual-hero">
 			<h1>湘南オンラインプラグイン 使い方マニュアル</h1>
 			<p>このプラグインで何ができるか、準備から使い方まで機能別に案内します。見たい機能を選んでください。</p>
-			<p class="sosc-manual-meta">作成日: 2026年11月10日 ／ 第5版 ／ 最終更新日: 2026年12月14日 ／ 対象: プラグイン <?php echo esc_html( SOSC_VERSION ); ?> の現行機能</p>
+			<p class="sosc-manual-meta">作成日 2026年11月10日 ／ 第6版 ／ 最終更新日 2026年12月28日 ／ 対象 プラグイン <?php echo esc_html( SOSC_VERSION ); ?> の現行機能</p>
 		</header>
 		<nav class="sosc-manual-jump" aria-label="機能分類">
 			<?php foreach ( array_keys( $groups ) as $group_index => $group ) : ?>
@@ -138,10 +138,10 @@ final class Admin {
 				<?php foreach ( $item['steps'] as $step ) : ?><li><?php echo esc_html( $step ); ?></li><?php endforeach; ?>
 			</ol></section>
 			<?php if ( ! empty( $item['code'] ) ) : ?>
-				<section><h2>記述例</h2><p>次の例をコピーし、スラッグや件数を自分のサイトに合わせて変更してください。</p><pre><code><?php echo esc_html( $item['code'] ); ?></code></pre><p class="sosc-manual-copy-row"><button type="button" class="button sosc-manual-copy" data-code="<?php echo esc_attr( $item['code'] ); ?>">ショートコードをコピー</button></p></section>
+				<section><h2>記述例</h2><p><?php echo esc_html( $item['code_description'] ?? '次の例をコピーし、スラッグや件数を自分のサイトに合わせて変更してください。' ); ?></p><pre><code><?php echo esc_html( $item['code'] ); ?></code></pre><p class="sosc-manual-copy-row"><button type="button" class="button sosc-manual-copy" data-code="<?php echo esc_attr( $item['code'] ); ?>">ショートコードをコピー</button></p></section>
 			<?php endif; ?>
 			<?php if ( ! empty( $item['details'] ) ) : ?>
-				<section><h2>動作と暗号化</h2><ul><?php foreach ( $item['details'] as $detail ) : ?><li><?php echo esc_html( $detail ); ?></li><?php endforeach; ?></ul></section>
+				<section><h2><?php echo esc_html( $item['details_title'] ?? '動作と暗号化' ); ?></h2><ul><?php foreach ( $item['details'] as $detail ) : ?><li><?php echo esc_html( $detail ); ?></li><?php endforeach; ?></ul></section>
 			<?php endif; ?>
 			<?php if ( 'backup' === $slug ) : ?>
 				<?php require __DIR__ . '/backup-guide.php'; ?>
@@ -151,7 +151,7 @@ final class Admin {
 				<?php self::runtime_status( $slug ); ?>
 			<?php endif; ?>
 		</main>
-		<p class="sosc-manual-meta">作成日: 2026年11月10日 ／ 第5版 ／ 最終更新日: 2026年12月14日</p>
+		<p class="sosc-manual-meta">作成日 2026年11月10日 ／ 第6版 ／ 最終更新日 2026年12月28日</p>
 		<nav class="sosc-manual-next" aria-label="マニュアル内の移動">
 			<?php if ( $pos > 0 ) : ?><a href="<?php echo esc_url( self::url( $keys[ $pos - 1 ] ) ); ?>">← <?php echo esc_html( $chapters[ $keys[ $pos - 1 ] ]['title'] ); ?></a><?php endif; ?>
 			<a href="<?php echo esc_url( self::url() ); ?>">目次へ戻る</a>

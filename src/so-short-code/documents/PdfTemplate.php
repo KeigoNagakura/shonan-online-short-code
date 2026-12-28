@@ -33,14 +33,15 @@ final class PdfTemplate {
 		$delivery_name = self::name( $data->deliveri, $japanese_address );
 		$has_delivery = '' !== $delivery_name || '' !== $delivery_company;
 		$ship_to = 'nohin' === $type && 1 === (int) ( $options['system']['pdf_delivery'] ?? 0 ) && $has_delivery;
-		if ( '' === $company && '' === $name ) {
+		$custom_recipient = '' !== $company || '' !== $name;
+		if ( ! $custom_recipient ) {
 			$company = $ship_to ? $delivery_company : (string) $usces->get_order_meta_value( 'cscs_company', $order['ID'] );
 			$name    = $ship_to ? $delivery_name : self::name( $data->customer, $japanese_address );
 		}
 		$recipient = self::lines( array(
 			'' !== $company ? $company . ' 御中' : '',
 			'' !== $name ? $name . ' 様' : '',
-		) );
+		), ! $custom_recipient );
 		$store_name = get_option( 'blogname' );
 		$company_name = $options['company_name'] ?? '';
 		$seller_names = $stamp ? array( $company_name, $store_name ) : array( $store_name, $company_name );
@@ -117,12 +118,15 @@ final class PdfTemplate {
 			}
 			$calculated_base = $tax->subtotal_standard + $tax->subtotal_reduced + $tax->discount_standard + $tax->discount_reduced;
 			$decimal = (int) $usces->get_currency_decimal();
-			$has_saved_rates = isset( $data->condition['tax_mode'], $data->condition['tax_rate'] )
+			$has_saved_tax_settings = 'activate' === ( $data->condition['tax_display'] ?? null )
+				&& in_array( $data->condition['tax_target'] ?? null, array( 'products', 'all' ), true )
+				&& in_array( $data->condition['tax_method'] ?? null, array( 'cutting', 'bring', 'rounding' ), true )
+				&& isset( $data->condition['tax_mode'], $data->condition['tax_rate'] )
 				&& in_array( $data->condition['tax_mode'], array( 'include', 'exclude' ), true )
 				&& is_numeric( $data->condition['tax_rate'] )
 				&& ( 0.0 === (float) $tax->subtotal_reduced || is_numeric( $data->condition['tax_rate_reduced'] ?? null ) );
 			$tax_breakdown_available =
-				$has_saved_rates
+				$has_saved_tax_settings
 				&& $tax->has_saved_tax_categories
 				&& round( (float) $saved_base, $decimal ) === round( (float) $calculated_base, $decimal )
 				&& round( (float) $order['discount'], $decimal ) === round( (float) ( $tax->discount_standard + $tax->discount_reduced ), $decimal )
@@ -147,7 +151,8 @@ final class PdfTemplate {
 			$label    = self::lines( array( $item['item_name'], $item['sku_code'], $item['sku_name'] ?? '' ) );
 			foreach ( (array) ( $item['options'] ?? array() ) as $key => $value ) {
 				$value = self::option_text( wel_safe_maybe_unserialize( $value ) );
-				$label .= '<br>' . self::lines( array( urldecode( (string) $key ) . '：' . $value ) );
+				// Welcart stores option names and values after decoding the cart input.
+				$label .= '<br>' . self::lines( array( (string) $key . '：' . $value ), false );
 			}
 			if ( in_array( $item['cart_id'], $reduced_items, true ) ) {
 				$label .= '<br>軽減税率対象';
@@ -199,10 +204,11 @@ final class PdfTemplate {
 
 		$payment = $usces->getPayments( $order['payment_name'] );
 		$transfer = 'bill' === $type && in_array( $payment['settlement'] ?? '', array( 'transferAdvance', 'transferDeferred' ), true );
+		$scheduled_shipping_date = 'nohin' === $type ? self::calendar_date( $order['delidue_date'] ?? null ) : '';
 		$pdf->writeHTML( '<p>' . self::lines( array(
 			empty( $order['payment_name'] ) ? '' : 'お支払い方法：' . $order['payment_name'],
 			$transfer && ! empty( $options['transferee'] ) ? 'お振込先：' . $options['transferee'] : '',
-			'nohin' === $type && ! empty( $order['delidue_date'] ) ? '発送日：' . $order['delidue_date'] : '',
+			'' !== $scheduled_shipping_date ? '発送予定日：' . $scheduled_shipping_date : '',
 			! $transfer && ! empty( $order['note'] ) ? '備考：' . $order['note'] : '',
 		) ) . '</p>' );
 
@@ -345,13 +351,17 @@ final class PdfTemplate {
 		};
 	}
 
-	private static function escape( $value ) {
-		return htmlspecialchars( html_entity_decode( (string) $value, ENT_QUOTES, 'UTF-8' ), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
+	private static function escape( $value, $decode_entities = true ) {
+		$text = (string) $value;
+		if ( $decode_entities ) {
+			$text = html_entity_decode( $text, ENT_QUOTES, 'UTF-8' );
+		}
+		return htmlspecialchars( $text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
 	}
 
-	private static function lines( array $values ) {
-		return implode( '<br>', array_map( static function ( $value ) {
-			return nl2br( self::escape( $value ), false );
+	private static function lines( array $values, $decode_entities = true ) {
+		return implode( '<br>', array_map( static function ( $value ) use ( $decode_entities ) {
+			return nl2br( self::escape( $value, $decode_entities ), false );
 		}, array_filter( $values, static function ( $value ) { return null !== $value && '' !== $value; } ) ) );
 	}
 
@@ -360,7 +370,7 @@ final class PdfTemplate {
 		$values = is_array( $value ) ? $value : array( $value );
 		array_walk_recursive( $values, static function ( $part ) use ( &$parts ) {
 			if ( is_scalar( $part ) ) {
-				$parts[] = rawurldecode( (string) $part );
+				$parts[] = (string) $part;
 			}
 		} );
 		return implode( ', ', $parts );
