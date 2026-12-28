@@ -67,10 +67,7 @@ final class PdfTemplate {
 			$stamp_page = $pdf->getPage();
 			// Keep even very shallow images within the first seller text line.
 			$stamp_y = $pdf->GetY() + 4;
-			$image = $pdf->Image( '@' . self::stamp_image_data( $stamp ), 176, $stamp_y, 16, 16, '', '', '', false, 300, '', false, false, 0, 'LT' );
-			if ( ! is_int( $image ) ) {
-				throw new \RuntimeException( 'The stamp image could not be rendered.' );
-			}
+			$pdf->draw_stamp( self::stamp_image_data( $stamp ), $stamp_y );
 		}
 		$seller_width = $stamp ? '34%' : '45%';
 		$pdf->writeHTML(
@@ -291,6 +288,18 @@ final class PdfTemplate {
 
 	private static function new_pdf() {
 		return new class( 'P', 'mm', 'A4', true, 'UTF-8' ) extends \TCPDF {
+			public function draw_stamp( $bytes, $y ) {
+				$page = $this->getPage();
+				$offset = strlen( (string) $this->getPageBuffer( $page ) );
+				$this->Image( '@' . $bytes, 176, $y, 16, 16, '', '', '', false, 300, '', false, false, 0, 'LT' );
+
+				// TCPDF's alpha PNG path draws the image without returning an image ID.
+				$added = substr( (string) $this->getPageBuffer( $page ), $offset );
+				if ( 1 !== preg_match( '~/I\d+ Do\b~', $added ) ) {
+					throw new \RuntimeException( 'The stamp image could not be rendered.' );
+				}
+			}
+
 			public function Error( $message ) {
 				throw new \RuntimeException( $message );
 			}
