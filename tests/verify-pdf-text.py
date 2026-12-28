@@ -88,6 +88,7 @@ def verify_layout(path: Path, content: str) -> None:
         "many": ("検証明細001", "検証明細081", "内消費税\n8,100\n合計\n89,100"),
         "stamp_wide": ("印影検証株式会社", "検証用標準明細"),
         "stamp_exif": ("印影検証株式会社", "検証用標準明細"),
+        "stamp_alpha": ("印影検証株式会社", "検証用標準明細"),
         "adjusted_tax": ("値引き・調整\n-200", "消費税\n80\n合計\n880", "税率別内訳は、注文時の金額と照合できなかったため表示していません。"),
         "legacy_condition": ("内消費税\n100\n合計\n1,100", "10%対象 1,100（消費税 100）"),
         "legacy_rate": ("合計\n1,100", "税率別内訳は、注文時の金額と照合できなかったため表示していません。"),
@@ -128,7 +129,7 @@ def verify_layout(path: Path, content: str) -> None:
         raise SystemExit(f"{path.name}: order adjustments incorrectly reported as missing details")
 
     positions = list(text_positions(path))
-    if path.stem in ("stamp_wide", "stamp_exif"):
+    if path.stem in ("stamp_wide", "stamp_exif", "stamp_alpha"):
         stamps = [
             tuple(map(float, match.groups()))
             for data in decoded_streams(path)
@@ -139,7 +140,9 @@ def verify_layout(path: Path, content: str) -> None:
         if len(stamps) != 1:
             raise SystemExit(f"{path.name}: expected one stamp")
         width, height, stamp_x, stamp_y = stamps[0]
-        expected_ratio = 2000 if path.stem == "stamp_wide" else 0.5
+        expected_ratio = {"stamp_wide": 2000, "stamp_exif": 0.5, "stamp_alpha": 2}[path.stem]
+        if path.stem == "stamp_alpha" and b"/SMask " not in path.read_bytes():
+            raise SystemExit(f"{path.name}: stamp transparency is missing")
         if not (stamp_x > company_x and company_y <= stamp_y + height <= company_y + 8
                 and stamp_y > item_y and abs(width / height / expected_ratio - 1) < 0.001):
             raise SystemExit(f"{path.name}: stamp is outside the company line or has the wrong aspect ratio")

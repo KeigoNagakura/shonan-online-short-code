@@ -29,7 +29,7 @@ if ( 'engine_error' === $case ) {
 $path = $args[1] ?? '';
 $tax_cases = array( 'tax_snapshot', 'tax_snapshot_missing', 'tax_snapshot_conflict' );
 $delivery_cases = array( 'delivery', 'delivery_separate', 'delivery_international', 'delivery_address_only', 'delivery_custom_recipient', 'delivery_literal_recipient', 'delivery_shipping_date', 'delivery_no_shipping_date', 'delivery_invalid_shipping_date' );
-$stamp_cases = array( 'stamp_wide', 'stamp_exif' );
+$stamp_cases = array( 'stamp_wide', 'stamp_exif', 'stamp_alpha' );
 if ( ! in_array( $case, array_merge( $tax_cases, $delivery_cases, $stamp_cases, array( 'estimate', 'receipt', 'long', 'blank_lines', 'nested', 'literal_options', 'inclusive', 'many', 'adjusted_tax', 'legacy_condition', 'legacy_rate', 'legacy_rounding', 'legacy_target', 'partial_details', 'stamp_corrupt' ) ), true )
 	|| ! $path || '.pdf' !== substr( $path, -4 ) || file_exists( $path ) ) {
 	throw new RuntimeException( 'Expected a supported case and an unused PDF output path.' );
@@ -184,8 +184,20 @@ try {
 		} );
 		$stamp = tempnam( sys_get_temp_dir(), 'sosc-layout-stamp-' );
 		$image = 'stamp_wide' === $case ? imagecreatetruecolor( 2000, 1 ) : imagecreatetruecolor( 240, 120 );
-		if ( false === $stamp || ! imagejpeg( $image, $stamp ) ) {
+		if ( false === $stamp ) {
 			throw new RuntimeException( 'Could not create fixture stamp.' );
+		}
+		if ( 'stamp_alpha' === $case ) {
+			imagealphablending( $image, false );
+			imagesavealpha( $image, true );
+			imagefill( $image, 0, 0, imagecolorallocatealpha( $image, 255, 255, 255, 127 ) );
+			imagefilledrectangle( $image, 40, 20, 200, 100, imagecolorallocatealpha( $image, 180, 0, 0, 40 ) );
+			$written = imagepng( $image, $stamp );
+		} else {
+			$written = imagejpeg( $image, $stamp );
+		}
+		if ( ! $written ) {
+			throw new RuntimeException( 'Could not write fixture stamp.' );
 		}
 		if ( 'stamp_exif' === $case ) {
 			// EXIF Orientation 6 rotates the stored landscape pixels into a portrait.
