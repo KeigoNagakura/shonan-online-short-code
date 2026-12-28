@@ -1,5 +1,5 @@
 <?php
-/** Plugin-bundled, read-only manual in the WordPress administration area. */
+/** Plugin-bundled manual in the WordPress administration area. */
 namespace ShonanOnline\ShortCode\Manual;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -13,6 +13,7 @@ final class Admin {
 	public static function boot() {
 		add_action( 'admin_menu', array( __CLASS__, 'register' ), 20 );
 		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'enqueue' ) );
+		add_action( 'admin_post_sosc_refresh_plugin_update', array( __CLASS__, 'refresh_plugin_update' ) );
 	}
 
 	public static function register() {
@@ -32,6 +33,17 @@ final class Admin {
 			$args['topic'] = $topic;
 		}
 		return add_query_arg( $args, admin_url( 'admin.php' ) );
+	}
+
+	public static function refresh_plugin_update() {
+		if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || ! current_user_can( 'manage_options' ) || ! current_user_can( 'update_plugins' ) ) {
+			wp_die( esc_html__( 'この操作を行う権限がありません。', 'so-short-code' ), '', array( 'response' => 403 ) );
+		}
+		check_admin_referer( 'sosc_refresh_plugin_update' );
+
+		$result = sosc_refresh_plugin_update() ? 'success' : 'failed';
+		wp_safe_redirect( add_query_arg( 'sosc_update_check', $result, self::url( 'updates' ) ) );
+		exit;
 	}
 
 	public static function page() {
@@ -150,6 +162,9 @@ final class Admin {
 			<?php if ( 'updates' === $slug || 'backup' === $slug ) : ?>
 				<?php self::runtime_status( $slug ); ?>
 			<?php endif; ?>
+			<?php if ( 'updates' === $slug ) : ?>
+				<?php self::plugin_update_controls(); ?>
+			<?php endif; ?>
 		</main>
 		<p class="sosc-manual-meta">作成日 2026年11月10日 ／ 第6版 ／ 最終更新日 2026年12月28日</p>
 		<nav class="sosc-manual-next" aria-label="マニュアル内の移動">
@@ -157,6 +172,50 @@ final class Admin {
 			<a href="<?php echo esc_url( self::url() ); ?>">目次へ戻る</a>
 			<?php if ( $pos < count( $keys ) - 1 ) : ?><a href="<?php echo esc_url( self::url( $keys[ $pos + 1 ] ) ); ?>"><?php echo esc_html( $chapters[ $keys[ $pos + 1 ] ]['title'] ); ?> →</a><?php endif; ?>
 		</nav>
+		<?php
+	}
+
+	private static function plugin_update_controls() {
+		$meta = sosc_cached_update_meta();
+		$latest = $meta['version'] ?? '';
+		$has_update = '' !== $latest && version_compare( SOSC_VERSION, $latest, '<' );
+		$can_update = current_user_can( 'update_plugins' );
+		$check = isset( $_GET['sosc_update_check'] ) && is_string( $_GET['sosc_update_check'] )
+			? sanitize_key( wp_unslash( $_GET['sosc_update_check'] ) ) : '';
+		$plugins_url = is_multisite() ? network_admin_url( 'plugins.php' ) : admin_url( 'plugins.php' );
+		?>
+		<section aria-labelledby="sosc-manual-update-title">
+			<h2 id="sosc-manual-update-title">手動更新</h2>
+			<dl>
+				<div><dt>インストール済み</dt><dd><?php echo esc_html( SOSC_VERSION ); ?></dd></div>
+				<div><dt>確認済みの配布バージョン</dt><dd><?php echo esc_html( '' !== $latest ? $latest : '未確認' ); ?></dd></div>
+			</dl>
+			<?php if ( 'failed' === $check ) : ?>
+				<p role="status">更新情報を確認できませんでした。時間をおいてもう一度確認してください。</p>
+			<?php elseif ( 'success' === $check && ! $has_update && '' !== $latest ) : ?>
+				<p role="status">適用できる新しいバージョンはありません。</p>
+			<?php endif; ?>
+			<?php if ( $can_update ) : ?>
+				<form action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post">
+					<input type="hidden" name="action" value="sosc_refresh_plugin_update">
+					<?php wp_nonce_field( 'sosc_refresh_plugin_update' ); ?>
+					<button type="submit" class="button">更新を確認</button>
+				</form>
+				<?php if ( $has_update && 'failed' !== $check ) : ?>
+					<?php
+					$endpoint = is_multisite() ? network_admin_url( 'update.php' ) : admin_url( 'update.php' );
+					$url = wp_nonce_url(
+						add_query_arg( array( 'action' => 'update-selected', 'plugins' => rawurlencode( SOSC_PLUGIN_BASENAME ) ), $endpoint ),
+						'bulk-update-plugins'
+					);
+					?>
+					<p><a class="button button-primary" href="<?php echo esc_url( $url ); ?>">今すぐ更新</a></p>
+				<?php endif; ?>
+			<?php else : ?>
+				<p>手動更新にはプラグインの更新権限が必要です。</p>
+			<?php endif; ?>
+			<p><a href="<?php echo esc_url( $plugins_url ); ?>">プラグイン一覧で自動更新を設定する</a></p>
+		</section>
 		<?php
 	}
 
@@ -175,10 +234,10 @@ final class Admin {
 				<div><dt>WP-Cron</dt><dd><?php echo esc_html( $cron_disabled ? '内部実行は停止中。外部Cronの設定・実行をサーバー管理者へ確認してください。' : '内部実行は有効。アクセス状況により遅れる場合があります。' ); ?></dd></div>
 				<?php if ( 'updates' === $slug ) : ?>
 					<?php
-					$global_disabled = defined( 'AUTOMATIC_UPDATER_DISABLED' ) && AUTOMATIC_UPDATER_DISABLED;
-					$plugin_allowed = (bool) apply_filters( 'auto_update_plugin', false, (object) array( 'plugin' => SOSC_PLUGIN_BASENAME ) );
+				$global_disabled = ! wp_is_auto_update_enabled_for_type( 'plugin' );
+				$plugin_allowed = in_array( SOSC_PLUGIN_BASENAME, (array) get_site_option( 'auto_update_plugins', array() ), true );
 					?>
-					<div><dt>自動更新</dt><dd><?php echo esc_html( $global_disabled ? 'WordPress全体で停止中' : ( $plugin_allowed ? 'このプラグインは対象。定期処理と更新権限が必要です。' : 'このプラグインは対象外' ) ); ?></dd></div>
+				<div><dt>自動更新</dt><dd><?php echo esc_html( $global_disabled ? 'WordPressの設定で停止中' : ( $plugin_allowed ? 'オン' : 'オフ' ) ); ?></dd></div>
 				<?php else : ?>
 					<div><dt>次回バックアップ</dt><dd><?php echo esc_html( $next_text ); ?></dd></div>
 				<?php endif; ?>

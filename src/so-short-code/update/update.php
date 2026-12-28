@@ -40,18 +40,24 @@ function sosc_update_display_url($value)
  */
 function sosc_is_managed_update_package($package, $version = null)
 {
-    if (!is_string($package)) return false;
+    $asset_version = sosc_update_package_version($package);
+    return $asset_version !== null && ($version === null || $asset_version === $version);
+}
+
+function sosc_update_package_version($package)
+{
+    if (!is_string($package)) return null;
     $package_url = wp_parse_url((string) $package);
     if (!is_array($package_url)) {
-        return false;
+        return null;
     }
     if ('https' !== strtolower($package_url['scheme'] ?? '') || 'github.com' !== strtolower($package_url['host'] ?? '') || isset($package_url['user']) || isset($package_url['pass']) || isset($package_url['port']) || isset($package_url['query']) || isset($package_url['fragment'])) {
-        return false;
+        return null;
     }
     $pattern = '#^/KeigoNagakura/shonan-online-short-code/releases/download/v([0-9]+\.[0-9]+\.[0-9]+)/so-short-code-([0-9]{2,})\.([0-9]{2,})\.([0-9]{2,})\.zip$#';
-    if (!preg_match($pattern, $package_url['path'] ?? '', $matches)) return false;
+    if (!preg_match($pattern, $package_url['path'] ?? '', $matches)) return null;
     $asset_version = implode('.', array_map('intval', array_slice($matches, 2, 3)));
-    return $matches[1] === $asset_version && ($version === null || $matches[1] === $version);
+    return $matches[1] === $asset_version ? $asset_version : null;
 }
 
 /** Convert GitHub's latest release response into our verified update metadata. */
@@ -60,7 +66,10 @@ function sosc_release_to_update_meta($release)
     if (!is_array($release) || !empty($release['draft']) || !empty($release['prerelease']) || !is_string($release['tag_name'] ?? null)) return null;
     if (!preg_match('/^v([0-9]+\.[0-9]+\.[0-9]+)$/', $release['tag_name'], $match)) return null;
     $version = $match[1];
-    foreach (($release['assets'] ?? []) as $asset) {
+    $assets = $release['assets'] ?? null;
+    if (!is_array($assets)) return null;
+    $published_at = $release['published_at'] ?? '';
+    foreach ($assets as $asset) {
         if (!is_array($asset) || ($asset['state'] ?? '') !== 'uploaded') continue;
         $url = $asset['browser_download_url'] ?? '';
         $digest = $asset['digest'] ?? '';
@@ -72,7 +81,7 @@ function sosc_release_to_update_meta($release)
             'author' => 'ShonanOnline Keigo Nagakura',
             'author_profile' => 'https://shonan-online.co.jp',
             'requires' => '6.0', 'requires_php' => '8.2',
-            'last_updated' => substr((string) ($release['published_at'] ?? ''), 0, 10),
+            'last_updated' => is_string($published_at) ? substr($published_at, 0, 10) : '',
         ];
         return sosc_validate_update_meta($meta) ? $meta : null;
     }
@@ -87,22 +96,23 @@ function sosc_verify_update_package($reply, $package)
     if (is_wp_error($reply)) {
         return $reply;
     }
-    if (!sosc_is_managed_update_package($package)) {
+    $version = sosc_update_package_version($package);
+    if ($version === null) {
         return $reply;
     }
     $meta = sosc_fetch_update_meta();
+    if ((!$meta || !hash_equals($meta['download_url'], $package))
+        && version_compare($version, SOSC_VERSION, '>')
+        && str_ends_with(SOSC_UPDATE_META_URL, '/latest')) {
+        // WordPress may have selected an offer before a newer release was published.
+        $tag_endpoint = substr(SOSC_UPDATE_META_URL, 0, -strlen('/latest')) . '/tags/v' . $version;
+        $meta = sosc_request_update_meta($tag_endpoint);
+    }
     if (!$meta) {
-        return sosc_is_managed_update_package($package)
-            ? new WP_Error('sosc_update_metadata_unavailable', __('Update package metadata could not be verified.', 'so-short-code'))
-            : $reply;
+        return new WP_Error('sosc_update_metadata_unavailable', __('Update package metadata could not be verified.', 'so-short-code'));
     }
-    if (!hash_equals((string) $meta['download_url'], (string) $package)) {
-        return sosc_is_managed_update_package($package)
-            ? new WP_Error('sosc_update_package_mismatch', __('The update package URL does not match its metadata.', 'so-short-code'))
-            : $reply;
-    }
-    if (!sosc_is_managed_update_package($package)) {
-        return $reply;
+    if (!hash_equals($meta['download_url'], $package)) {
+        return new WP_Error('sosc_update_package_mismatch', __('The update package URL does not match its metadata.', 'so-short-code'));
     }
     if (!function_exists('download_url')) {
         require_once ABSPATH . 'wp-admin/includes/file.php';
@@ -120,26 +130,55 @@ function sosc_verify_update_package($reply, $package)
 }
 add_filter('upgrader_pre_download', 'sosc_verify_update_package', 10, 2);
 
-/** Enable WordPress background updates for this plugin only. */
-add_filter('auto_update_plugin', function ($update, $item) {
-    if (is_object($item) && isset($item->plugin) && $item->plugin === SOSC_PLUGIN_BASENAME) {
-        return true;
+/** Move the previous default into WordPress's native preference exactly once. */
+function sosc_initialize_auto_update_preference()
+{
+    if (get_site_option('sosc_auto_update_preference_initialized')
+        || !add_site_option('sosc_auto_update_preference_initialized', 1)) {
+        return;
     }
-    return $update;
-}, 10, 2);
+    $enabled = (array) get_site_option('auto_update_plugins', []);
+    if (!in_array(SOSC_PLUGIN_BASENAME, $enabled, true)) {
+        $enabled[] = SOSC_PLUGIN_BASENAME;
+        if (!update_site_option('auto_update_plugins', $enabled)
+            && !in_array(SOSC_PLUGIN_BASENAME, (array) get_site_option('auto_update_plugins', []), true)) {
+            delete_site_option('sosc_auto_update_preference_initialized');
+        }
+    }
+}
+// The next request after a background upgrade may be WP-Cron, before any admin visit.
+add_action('init', 'sosc_initialize_auto_update_preference', 1);
 /** ================================
  * 更新用データ
  ==================================*/
 /**
  * メタ情報を取得（キャッシュあり）
  */
-function sosc_fetch_update_meta()
+function sosc_update_cache_key()
 {
-    // URLに対してキャッシュキー取得
-    $cache_key = 'sosc_update_meta_' . md5(SOSC_UPDATE_META_URL);
-    $cached = get_site_transient($cache_key);
-    if ($cached !== false) return sosc_validate_update_meta($cached) ? $cached : null;
-    // 更新メタ情報JSONを取得
+    return 'sosc_update_meta_' . md5(SOSC_UPDATE_META_URL);
+}
+
+function sosc_cached_update_meta()
+{
+    $cached = get_site_transient(sosc_update_cache_key());
+    return sosc_validate_update_meta($cached) ? $cached : null;
+}
+
+function sosc_fetch_update_meta($refresh = false)
+{
+    $cache_key = sosc_update_cache_key();
+    if (!$refresh) {
+        $cached = get_site_transient($cache_key);
+        if ($cached !== false) return sosc_validate_update_meta($cached) ? $cached : null;
+    }
+    $meta = sosc_request_update_meta(SOSC_UPDATE_META_URL);
+    set_site_transient($cache_key, $meta, ($meta ? 30 : 10) * MINUTE_IN_SECONDS);
+    return $meta;
+}
+
+function sosc_request_update_meta($endpoint)
+{
     $args = [
         'timeout' => 10,
         'headers' => [
@@ -147,29 +186,40 @@ function sosc_fetch_update_meta()
             'User-Agent' => 'so-short-code WordPress updater',
         ],
     ];
-    // 通信自体が失敗した場合（DNS/タイムアウト等）
-    $res = wp_remote_get(SOSC_UPDATE_META_URL, $args);
+    $res = wp_remote_get($endpoint, $args);
     if (is_wp_error($res)) {
-        set_site_transient($cache_key, null, 10 * MINUTE_IN_SECONDS);
         return null;
     }
-    // HTTPステータスをチェック（200系以外は失敗扱い）
     $code = wp_remote_retrieve_response_code($res);
     if ($code < 200 || $code >= 300) {
-        set_site_transient($cache_key, null, 10 * MINUTE_IN_SECONDS);
         return null;
     }
-    // レスポンスボディ（JSON文字列）を取得して配列に変換
     $body = wp_remote_retrieve_body($res);
-    $meta = sosc_release_to_update_meta(json_decode($body, true));
-    // JSONの最低要件チェック
-    if (!sosc_validate_update_meta($meta)) {
-        set_site_transient($cache_key, null, 10 * MINUTE_IN_SECONDS);
-        return null;
+    return sosc_release_to_update_meta(json_decode($body, true));
+}
+
+/** Refresh this plugin's metadata and make it available to the native upgrader. */
+function sosc_refresh_plugin_update()
+{
+    $meta = sosc_fetch_update_meta(true);
+    if (!$meta || sosc_cached_update_meta() !== $meta) {
+        return false;
     }
-    // キャッシュ（30分）
-    set_site_transient($cache_key, $meta, 30 * MINUTE_IN_SECONDS);
-    return $meta;
+    $updates = get_site_transient('update_plugins');
+    if (!is_object($updates)) {
+        $updates = new stdClass();
+    }
+    $checked = (array) ($updates->checked ?? []);
+    if (!isset($checked[SOSC_PLUGIN_BASENAME])) {
+        $checked[SOSC_PLUGIN_BASENAME] = SOSC_VERSION;
+        $updates = clone $updates;
+        $updates->checked = $checked;
+        if (!set_site_transient('update_plugins', $updates)) {
+            $current = get_site_transient('update_plugins');
+            return is_object($current) && isset($current->checked[SOSC_PLUGIN_BASENAME]);
+        }
+    }
+    return true;
 }
 
 /**
@@ -185,12 +235,12 @@ add_filter('site_transient_update_plugins', function ($transient) {
     $current_ver = SOSC_VERSION;            // 自分のバージョン情報
     // 更新メタ取得
     $meta = sosc_fetch_update_meta();
-    // 通信障害時はWordPressが既に保持している更新状態を壊さない。
-    if (!$meta) {
+    // Keep the native toggle available without overwriting a known update during an outage.
+    if (!$meta && (isset($transient->response[$plugin_file]) || isset($transient->no_update[$plugin_file]))) {
         return $transient;
     }
     // 更新サーバが返してきた最新バージョン
-    $new_ver = $meta['version'];
+    $new_ver = $meta['version'] ?? $current_ver;
     // バージョン比較
     if (version_compare($current_ver, $new_ver, '<')) {
         $update = (object) [

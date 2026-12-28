@@ -79,7 +79,21 @@ async function main() {
           throw new Error(`Document download guidance is incomplete at ${width}px`);
         }
       }
+      if (topic === 'updates') {
+        const form = await evaluate(`document.querySelector('form[method="post"] input[name="action"][value="sosc_refresh_plugin_update"]')?.form?.querySelector('input[name="_wpnonce"]')?.value || ''`);
+        if (!form) throw new Error(`Manual update form or nonce is missing at ${width}px`);
+        const updateTarget = await evaluate(`(()=>{const link=document.querySelector('a[href*="action=update-selected"]');if(!link)return null;const params=new URL(link.href).searchParams;return {plugins:params.get('plugins'),nonce:!!params.get('_wpnonce')}})()`);
+        if (updateTarget && (updateTarget.plugins !== 'so-short-code/so_short_code.php' || !updateTarget.nonce)) {
+          throw new Error(`Manual update targets the wrong plugin or lacks a nonce at ${width}px`);
+        }
+      }
       await capture(`manual-${topic}-${width}`, width);
+      if (topic === 'updates') {
+        await navigate('https://localhost/wp-admin/admin.php?page=sosc_manual&topic=updates&sosc_update_check=failed');
+        const failure = await evaluate(`(()=>{const status=[...document.querySelectorAll('main [role="status"]')].find(item=>item.textContent.includes('更新情報を確認できませんでした。'));return {message:!!status?.getClientRects().length, retry:!!document.querySelector('button[type="submit"]')?.getClientRects().length, update:!!document.querySelector('a[href*="action=update-selected"]'), scroll:document.documentElement.scrollWidth}})()`);
+        if (!failure.message || !failure.retry || failure.update || failure.scroll > width) throw new Error(`Update failure state ${width}: ${JSON.stringify(failure)}`);
+        await capture(`manual-update-failure-${width}`, width);
+      }
     }
     console.log(`index and samples ${width}px: passed`);
     for (const topic of allTopics) {
