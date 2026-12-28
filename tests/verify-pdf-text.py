@@ -45,16 +45,20 @@ def extract(path: Path) -> str:
     return "\n".join(fragments)
 
 
-def text_positions(path: Path):
+def decoded_streams(path: Path):
     pdf = path.read_bytes()
     for stream in re.finditer(rb"(?<!end)stream\r?\n", pdf):
         end = pdf.find(b"endstream", stream.end())
         if end < 0:
             continue
         try:
-            data = zlib.decompress(pdf[stream.end() : end].rstrip(b"\r\n"))
+            yield zlib.decompress(pdf[stream.end() : end].rstrip(b"\r\n"))
         except zlib.error:
             continue
+
+
+def text_positions(path: Path):
+    for data in decoded_streams(path):
         for match in re.finditer(rb"([-\d.]+) ([-\d.]+) Td \[\(((?:\\.|[^)])*)\)\]\s*TJ", data):
             try:
                 label = decode_literal(match[3]).decode("utf-16-be")
@@ -77,6 +81,8 @@ def verify_layout(path: Path, content: str) -> None:
         "nested": ("配送メモ：通常, 追加, 最終",),
         "inclusive": ("請求書", "テスト購入者 様", "内消費税\n100\n合計\n1,100", "10%対象 1,100（消費税 100）"),
         "many": ("検証明細001", "検証明細081", "内消費税\n8,100\n合計\n89,100"),
+        "stamp_wide": ("印影検証株式会社", "検証用標準明細"),
+        "stamp_exif": ("印影検証株式会社", "検証用標準明細"),
         "adjusted_tax": ("値引き・調整\n-200", "消費税\n80\n合計\n880", "税率別内訳は、注文時の金額と照合できなかったため表示していません。"),
         "legacy_condition": ("内消費税\n100\n合計\n1,100", "10%対象 1,100（消費税 100）"),
         "legacy_rate": ("合計\n1,100", "税率別内訳は、注文時の金額と照合できなかったため表示していません。"),
@@ -109,6 +115,21 @@ def verify_layout(path: Path, content: str) -> None:
         raise SystemExit(f"{path.name}: order adjustments incorrectly reported as missing details")
 
     positions = list(text_positions(path))
+    if path.stem in ("stamp_wide", "stamp_exif"):
+        stamps = [
+            tuple(map(float, match.groups()))
+            for data in decoded_streams(path)
+            for match in re.finditer(rb"([\d.]+) 0 0 ([\d.]+) ([\d.]+) ([\d.]+) cm /I\d+ Do", data)
+        ]
+        company_x, company_y = next((x, y) for x, y, label in positions if label == "印影検証株式会社")
+        item_y = next(y for _, y, label in positions if label == "検証用標準明細")
+        if len(stamps) != 1:
+            raise SystemExit(f"{path.name}: expected one stamp")
+        width, height, stamp_x, stamp_y = stamps[0]
+        expected_ratio = 2000 if path.stem == "stamp_wide" else 0.5
+        if not (stamp_x > company_x and company_y <= stamp_y + height <= company_y + 8
+                and stamp_y > item_y and abs(width / height / expected_ratio - 1) < 0.001):
+            raise SystemExit(f"{path.name}: stamp is outside the company line or has the wrong aspect ratio")
     if path.stem == "long":
         markers = [(y, marker) for _, y, label in positions for marker in re.findall(r"LINE\d{3}", label)]
         expected_markers = [f"LINE{index:03d}" for index in range(1, 151)]

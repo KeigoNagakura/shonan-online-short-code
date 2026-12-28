@@ -10,6 +10,7 @@ namespace ShonanOnline\ShortCode\Documents;
 defined( 'ABSPATH' ) || exit;
 
 final class Download {
+	public const STAMP_MAX_BYTES = 2 * 1024 * 1024;
 
 	public static function boot() {
 		add_action( 'init', array( __CLASS__, 'register_shortcode' ), 20 );
@@ -49,14 +50,22 @@ final class Download {
 			return false;
 		}
 		$size = filesize( $path );
-		if ( false === $size || 0 === $size || $size > 2 * MB_IN_BYTES ) {
+		if ( false === $size || 0 === $size || $size > self::STAMP_MAX_BYTES ) {
 			return false;
 		}
-		$image = @getimagesize( $path );
-		if ( ! is_array( $image ) || $image[0] < 1 || $image[1] < 1 || $image[0] > 2000 || $image[1] > 2000 || ! in_array( $image['mime'], array( 'image/png', 'image/jpeg' ), true ) || $image['mime'] !== get_post_mime_type( $attachment_id ) ) {
+		$mime = self::stamp_image_mime( @getimagesize( $path ) );
+		if ( false === $mime || $mime !== get_post_mime_type( $attachment_id ) ) {
 			return false;
 		}
 		return is_wp_error( wp_get_image_editor( $path ) ) ? false : $path;
+	}
+
+	/** Validate image metadata returned by getimagesize or getimagesizefromstring. */
+	public static function stamp_image_mime( $image ) {
+		if ( ! is_array( $image ) || $image[0] < 1 || $image[1] < 1 || $image[0] > 2000 || $image[1] > 2000 ) {
+			return false;
+		}
+		return in_array( $image['mime'], array( 'image/png', 'image/jpeg' ), true ) ? $image['mime'] : false;
 	}
 
 	public static function form() {

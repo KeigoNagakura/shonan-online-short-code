@@ -29,7 +29,7 @@ if ($sosc_welcart_available) {
     $storedDocumentStampId = (int) get_option('sosc_document_stamp_id', 0);
     $documentStampMissing = $storedDocumentStampId > 0 && !\ShonanOnline\ShortCode\Documents\Download::stamp_path($storedDocumentStampId);
     $documentStampId = $documentStampMissing ? 0 : $storedDocumentStampId;
-    $documentStampUrl = $documentStampId ? wp_get_attachment_image_url($documentStampId, 'thumbnail') : false;
+    $documentStampUrl = $documentStampId ? wp_get_attachment_image_url($documentStampId, 'full') : false;
 }
 // 月次バックアップ機能
 $monthlyBackupIsCheckVal = sosc_get_value('monthly_backup_is_check', '0');
@@ -273,7 +273,7 @@ $monthlyBackupPasswordIsSet = \ShonanOnline\ShortCode\Backup\Manager::has_encryp
                             <input type="hidden" id="sosc_document_stamp_id" name="sosc_document_stamp_id" value="<?php echo esc_attr($documentStampId); ?>">
                             <img id="sosc_document_stamp_preview" src="<?php echo esc_url($documentStampUrl ?: ''); ?>" alt="設定中のハンコ" style="max-width:100px;max-height:100px;<?php echo $documentStampUrl ? '' : 'display:none;'; ?>">
                             <div><button type="button" class="button" id="sosc_document_stamp_select">画像を選択</button> <button type="button" class="button" id="sosc_document_stamp_clear">解除</button></div>
-                            <?php if ($documentStampMissing) : ?><p class="description">設定済みの画像が見つかりません。保存するとハンコ設定を解除します。</p><?php endif; ?>
+                            <?php if ($documentStampMissing) : ?><p id="sosc_document_stamp_missing" class="description">設定済みの画像が見つかりません。保存するとハンコ設定を解除します。</p><?php endif; ?>
                         </td>
                         <td>メディアライブラリの2MB以下・縦横1～2000pxのPNGまたはJPEG画像を、見積書・請求書・納品書・領収書に表示します。画像URLを知る人は元画像も閲覧できます。</td>
                     </tr>
@@ -323,18 +323,28 @@ document.addEventListener('DOMContentLoaded', function () {
 	const stampClear = document.getElementById('sosc_document_stamp_clear');
 	const stampId = document.getElementById('sosc_document_stamp_id');
 	const stampPreview = document.getElementById('sosc_document_stamp_preview');
-	if (stampSelect && stampClear && stampId && stampPreview && window.wp && wp.media) {
+	const stampMissing = document.getElementById('sosc_document_stamp_missing');
+	if (stampSelect && stampId && stampPreview && window.wp && wp.media) {
 		stampSelect.addEventListener('click', function () {
 			const frame = wp.media({title: '帳票用ハンコを選択', library: {type: 'image'}, multiple: false});
 			frame.on('select', function () {
 				const item = frame.state().get('selection').first().toJSON();
 				stampId.value = item.id;
-				stampPreview.src = item.sizes && item.sizes.thumbnail ? item.sizes.thumbnail.url : item.url;
+				stampPreview.src = item.url;
 				stampPreview.style.display = '';
+				if (stampMissing) {
+					stampMissing.hidden = true;
+				}
 			});
 			frame.open();
 		});
-		stampClear.addEventListener('click', function () { stampId.value = '0'; stampPreview.removeAttribute('src'); stampPreview.style.display = 'none'; });
+	}
+	if (stampClear && stampId && stampPreview) {
+		stampClear.addEventListener('click', function () {
+			stampId.value = '0';
+			stampPreview.removeAttribute('src');
+			stampPreview.style.display = 'none';
+		});
 	}
 	const enabled = document.getElementById('monthly_backup_is_check');
 	const wrap = document.getElementById('monthly_backup_password_wrap');
