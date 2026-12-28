@@ -85,7 +85,7 @@ final class Download {
 		?>
 		<div class="sosc-bs-scope">
 		<form class="sosc-wc-documents p-4 border rounded-3" method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
-			<p class="mb-3"><?php esc_html_e( '注文・見積時のメールアドレスと、注文・見積のメールに記載された注文番号を入力してください。領収書は入金済みの注文のみ取得できます。', 'so-short-code' ); ?></p>
+			<p class="mb-3"><?php esc_html_e( '注文・見積時のメールアドレスと、注文・見積のメールに記載された注文番号を入力してください。領収書の取得方法は支払方法によって異なります。', 'so-short-code' ); ?></p>
 			<div class="mb-3"><label class="form-label d-block"><?php esc_html_e( 'メールアドレス', 'so-short-code' ); ?><input class="form-control mt-2" type="email" name="sosc_email" maxlength="100" autocomplete="email" required></label></div>
 			<div class="mb-3"><label class="form-label d-block"><?php esc_html_e( '注文番号', 'so-short-code' ); ?><input class="form-control mt-2" type="text" name="sosc_order_number" maxlength="100" autocomplete="off" required></label></div>
 			<p class="mb-2" id="<?php echo esc_attr( $help_id ); ?>"><?php esc_html_e( '宛名を変更する場合は入力してください。入力した項目だけを使い、両方空欄なら注文時の宛名を使います。', 'so-short-code' ); ?></p>
@@ -133,7 +133,7 @@ final class Download {
 		// Narrow stored numbers in SQL; only legacy orders without a number need fallback.
 		$orders = $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT DISTINCT o.ID, o.order_email, o.order_status FROM {$wpdb->prefix}usces_order o LEFT JOIN {$wpdb->prefix}usces_order_meta m ON m.order_id = o.ID AND m.meta_key = 'dec_order_id' WHERE o.order_email = %s AND (m.meta_value IS NULL OR m.meta_value IN ('', '0', %s))",
+				"SELECT DISTINCT o.ID, o.order_email, o.order_status, o.order_payment_name, (o.order_item_total_price - o.order_usedpoint + o.order_discount + o.order_shipping_charge + o.order_cod_fee + o.order_tax) AS total FROM {$wpdb->prefix}usces_order o LEFT JOIN {$wpdb->prefix}usces_order_meta m ON m.order_id = o.ID AND m.meta_key = 'dec_order_id' WHERE o.order_email = %s AND (m.meta_value IS NULL OR m.meta_value IN ('', '0', %s))",
 				$email,
 				$number
 			),
@@ -167,22 +167,83 @@ final class Download {
 		return hash_equals( (string) usces_get_deco_order_id( $order_id ), $number );
 	}
 
+	private static function settlement_type( $payment_name ) {
+		if ( ! is_string( $payment_name ) || '' === $payment_name ) {
+			return null;
+		}
+		$payment = usces_get_payments_by_name( $payment_name );
+		$settlement = $payment['settlement'] ?? null;
+		if ( is_string( $settlement ) && ! in_array( $settlement, array( '', '#NONE#' ), true ) ) {
+			return $settlement;
+		}
+		return '代金引換' === $payment_name ? 'COD' : null;
+	}
+
+	private static function has_welcartpay_sale( $order ) {
+		global $usces;
+		$order_id = (int) ( $order['ID'] ?? 0 );
+		if ( $order_id <= 0 || ! class_exists( 'WELCARTPAY_SETTLEMENT', false ) ) {
+			return false;
+		}
+		$transaction = usces_unserialize( $usces->get_order_meta_value( 'acting_welcart_card', $order_id ) );
+		$transaction_id = $transaction['MerchantFree1'] ?? null;
+		if ( ! is_string( $transaction_id ) || '' === $transaction_id ) {
+			return false;
+		}
+		$history = \WELCARTPAY_SETTLEMENT::get_instance()->get_acting_history_log( $order_id . '_' . $transaction_id );
+		$history = (array) $history;
+		// IDs order events that Welcart recorded in the same second.
+		usort( $history, static function ( $a, $b ) {
+			return array( $a['datetime'], (int) $a['ID'] ) <=> array( $b['datetime'], (int) $b['ID'] );
+		} );
+		$settled = false;
+		$amount = null;
+		foreach ( $history as $row ) {
+			$event = usces_unserialize( $row['log'] ?? null );
+			if ( 'OK' !== ( $event['ResponseCd'] ?? null ) ) {
+				continue;
+			}
+			$operation = $event['OperateId'] ?? null;
+			// An amount change preserves the WelcartPay transaction's sales status.
+			if ( '1Change' !== $operation ) {
+				$settled = in_array( $operation, array( '1Gathering', '1Capture' ), true );
+			}
+			$amount = $event['Amount'] ?? null;
+		}
+		return $settled
+			&& is_numeric( $amount )
+			&& is_numeric( $order['total'] ?? null )
+			// Welcart stores monetary columns to two decimal places, but orderDataObject sums them as floats.
+			&& (float) $amount === round( (float) $order['total'], 2 );
+	}
+
 	public static function allowed( $order, $type ) {
 		if ( ! is_array( $order ) || ! isset( $order['order_status'] ) || ! in_array( $type, array( 'mitumori', 'bill', 'nohin', 'receipt' ), true ) ) {
 			return false;
 		}
-		if ( ! is_string( $order['order_status'] ) || '' === trim( $order['order_status'] ) ) {
+		if ( ! is_string( $order['order_status'] ) ) {
 			return false;
 		}
 		$status = array_filter( array_map( 'trim', explode( ',', $order['order_status'] ) ), 'strlen' );
-		if ( ! $status || in_array( 'cancel', $status, true ) ) {
+		if ( ( ! $status && '' !== $order['order_status'] ) || in_array( 'cancel', $status, true ) ) {
 			return false;
 		}
 		if ( in_array( 'estimate', $status, true ) ) {
 			return 'mitumori' === $type;
 		}
-		// Settlement/point helpers also accept COD and unpaid orders; do not use them.
-		return 'receipt' !== $type || ( in_array( 'receipted', $status, true ) && ! array_intersect( array( 'noreceipt', 'pending' ), $status ) );
+		if ( 'receipt' !== $type ) {
+			return true;
+		}
+		$settlement = self::settlement_type( $order['order_payment_name'] ?? null );
+		if ( array_intersect( array( 'noreceipt', 'pending' ), $status ) || 'COD' === $settlement ) {
+			return false;
+		}
+		// An unrecognized historical label cannot establish a non-COD payment.
+		// WelcartPay's order-specific records can still establish a completed card sale.
+		if ( null === $settlement || 'acting_welcart_card' === $settlement ) {
+			return self::has_welcartpay_sale( $order );
+		}
+		return in_array( 'receipted', $status, true );
 	}
 
 	/**
@@ -272,6 +333,14 @@ final class Download {
 			}
 		}
 		$order = self::find_order( $email, $number );
+		if ( 'receipt' === $type && self::allowed( $order, 'bill' ) && 'COD' === self::settlement_type( $order['order_payment_name'] ?? null ) ) {
+			wp_die(
+				esc_html__( '代金引換でお支払いの場合は、領収書を配送会社からお受け取りください。', 'so-short-code' ),
+				esc_html__( '代金引換の領収書について', 'so-short-code' ),
+				array( 'response' => 200, 'back_link' => true )
+			);
+			return;
+		}
 		if ( ! self::allowed( $order, $type ) ) {
 			self::fail();
 			return;
@@ -300,7 +369,7 @@ final class Download {
 			if ( self::same_order( $data, $order_id )
 				&& hash_equals( strtolower( $authorized['order_email'] ), strtolower( $data->customer['email'] ) )
 				&& self::matches_order_number( $order_id, $number )
-				&& self::allowed( array( 'order_status' => $data->order['status'] ), $type )
+				&& self::allowed( array( 'ID' => $order_id, 'order_status' => $data->order['status'], 'order_payment_name' => $data->order['payment_name'], 'total' => $data->order['total_full_price'] ), $type )
 				&& self::has_order_details( $data ) ) {
 				$pdf = PdfTemplate::render( $data, $type, $company, $name, self::stamp_path( (int) get_option( 'sosc_document_stamp_id', 0 ) ), $number );
 			}

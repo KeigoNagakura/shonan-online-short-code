@@ -69,10 +69,16 @@ async function main() {
     const cardLayout = await evaluate(`(()=>{const cards=[...document.querySelectorAll('.sosc-manual-card')];return cards.every(card=>{const r=card.getBoundingClientRect();const title=card.querySelector('strong')?.getBoundingClientRect();const more=card.querySelector('.sosc-manual-card-more')?.getBoundingClientRect();return r.width>180&&r.left>=-1&&r.right<=innerWidth+1&&title&&more&&title.bottom<more.top})})()`);
     if (!cardLayout) throw new Error(`Index card layout ${width}: overlap or clipping`);
     await capture(`manual-index-${width}`, width);
-    for (const topic of ['info-list03', 'pickup', 'vertical-banner', 'h2-style', 'updates', 'backup']) {
+    for (const topic of ['info-list03', 'pickup', 'vertical-banner', 'h2-style', 'updates', 'backup', 'documents']) {
       await navigate(`https://localhost/wp-admin/admin.php?page=sosc_manual&topic=${topic}`);
       const detail = await evaluate(`(()=>({title:document.querySelector('.sosc-manual h1')?.textContent.trim(),steps:document.querySelectorAll('.sosc-manual-steps li').length,visual:!!document.querySelector('.sosc-manual-visual img,.sosc-manual-visual svg,.sosc-manual-preview-banner,.sosc-manual-preview-heading'),broken:[...document.querySelectorAll('.sosc-manual-visual img')].filter(x=>!x.complete||!x.naturalWidth).length,scroll:document.documentElement.scrollWidth}))()`);
-      if (!detail.title || detail.steps !== 3 || !detail.visual || detail.broken || detail.scroll > width) throw new Error(`Detail ${topic} ${width}: ${JSON.stringify(detail)}`);
+      if (!detail.title || detail.steps !== (topic === 'documents' ? 4 : 3) || !detail.visual || detail.broken || detail.scroll > width) throw new Error(`Detail ${topic} ${width}: ${JSON.stringify(detail)}`);
+      if (topic === 'documents') {
+        const guidance = await evaluate(`document.querySelector('.sosc-manual-body')?.textContent || ''`);
+        if (!['配送会社', 'WelcartPay', '売上確定', '新規受付', '[sosc_wc_documents]'].every(label => guidance.includes(label))) {
+          throw new Error(`Document download guidance is incomplete at ${width}px`);
+        }
+      }
       await capture(`manual-${topic}-${width}`, width);
     }
     console.log(`index and samples ${width}px: passed`);

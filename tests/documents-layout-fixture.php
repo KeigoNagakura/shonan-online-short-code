@@ -28,9 +28,9 @@ if ( 'engine_error' === $case ) {
 
 $path = $args[1] ?? '';
 $tax_cases = array( 'tax_snapshot', 'tax_snapshot_missing', 'tax_snapshot_conflict' );
-$delivery_cases = array( 'delivery', 'delivery_separate', 'delivery_international', 'delivery_address_only', 'delivery_custom_recipient' );
+$delivery_cases = array( 'delivery', 'delivery_separate', 'delivery_international', 'delivery_address_only', 'delivery_custom_recipient', 'delivery_literal_recipient', 'delivery_shipping_date', 'delivery_no_shipping_date', 'delivery_invalid_shipping_date' );
 $stamp_cases = array( 'stamp_wide', 'stamp_exif' );
-if ( ! in_array( $case, array_merge( $tax_cases, $delivery_cases, $stamp_cases, array( 'estimate', 'receipt', 'long', 'blank_lines', 'nested', 'inclusive', 'many', 'adjusted_tax', 'legacy_condition', 'legacy_rate', 'partial_details', 'stamp_corrupt' ) ), true )
+if ( ! in_array( $case, array_merge( $tax_cases, $delivery_cases, $stamp_cases, array( 'estimate', 'receipt', 'long', 'blank_lines', 'nested', 'literal_options', 'inclusive', 'many', 'adjusted_tax', 'legacy_condition', 'legacy_rate', 'legacy_rounding', 'legacy_target', 'partial_details', 'stamp_corrupt' ) ), true )
 	|| ! $path || '.pdf' !== substr( $path, -4 ) || file_exists( $path ) ) {
 	throw new RuntimeException( 'Expected a supported case and an unused PDF output path.' );
 }
@@ -55,7 +55,7 @@ $data = (object) array(
 	) ),
 	'condition' => array(
 		'tax_display' => 'activate', 'tax_target' => 'all', 'tax_mode' => 'include',
-		'tax_rate' => 10, 'tax_rate_reduced' => 8, 'tax_method' => 'floor', 'display_mode' => 'Normal', 'applicable_taxrate' => 'standard',
+		'tax_rate' => 10, 'tax_rate_reduced' => 8, 'tax_method' => 'cutting', 'display_mode' => 'Normal', 'applicable_taxrate' => 'standard',
 	),
 	'order'     => array(
 		'ID' => 0, 'date' => '2026-12-14', 'item_total_price' => 1100, 'discount' => 0,
@@ -105,6 +105,12 @@ if ( 'stamp_corrupt' === $case ) {
 	$data->cart[0]['options'] = array( '商品メッセージ' => implode( "\n", $lines ) );
 } elseif ( 'nested' === $case ) {
 	$data->cart[0]['options'] = array( '配送メモ' => serialize( array( '通常', array( '追加', '最終' ) ) ) );
+} elseif ( 'literal_options' === $case ) {
+	$data->cart[0]['options'] = array(
+		'A+B' => 'CODE%20X',
+		'割引メモ' => serialize( array( '10%25', 'C++' ) ),
+		'文字メモ' => '&lt;TEST&gt; &amp; Co.',
+	);
 } elseif ( 'blank_lines' === $case ) {
 	$data->cart[0]['options'] = array( '商品メッセージ' => "一行目\r\n二行目\n三行目" );
 } elseif ( 'many' === $case ) {
@@ -125,6 +131,17 @@ if ( 'stamp_corrupt' === $case ) {
 	unset( $data->condition['display_mode'] );
 } elseif ( 'legacy_rate' === $case ) {
 	unset( $data->condition['tax_rate'] );
+} elseif ( 'legacy_rounding' === $case ) {
+	unset( $data->condition['tax_method'] );
+	$usces->options['tax_method'] = 'bring';
+	$data->cart[0]['price'] = 1000;
+	$data->order['item_total_price'] = 1000;
+	$data->order['total_full_price'] = 1000;
+} elseif ( 'legacy_target' === $case ) {
+	unset( $data->condition['tax_target'] );
+	$usces->options['tax_target'] = 'all';
+	$data->order['shipping_charge'] = 220;
+	$data->order['total_full_price'] = 1320;
 } elseif ( 'partial_details' === $case ) {
 	$data->order['item_total_price'] = 2200;
 	$data->order['total_full_price'] = 2200;
@@ -135,6 +152,12 @@ if ( 'stamp_corrupt' === $case ) {
 	);
 } elseif ( 'delivery_address_only' === $case ) {
 	unset( $data->deliveri['name2'] );
+} elseif ( 'delivery_shipping_date' === $case ) {
+	$data->order['delidue_date'] = '2026-12-30';
+} elseif ( 'delivery_no_shipping_date' === $case ) {
+	$data->order['delidue_date'] = '#none#';
+} elseif ( 'delivery_invalid_shipping_date' === $case ) {
+	$data->order['delidue_date'] = '2026-02-30';
 } elseif ( in_array( $case, $tax_cases, true ) ) {
 	$data->condition['applicable_taxrate'] = 'reduced';
 	$data->cart[0]['price'] = 1080;
@@ -211,6 +234,10 @@ try {
 	}
 	$company = 'delivery_custom_recipient' === $case ? '指定会社' : '';
 	$name = 'delivery_custom_recipient' === $case ? '指定名' : '';
+	if ( 'delivery_literal_recipient' === $case ) {
+		$company = 'A &amp; B';
+		$name = 'TEST &lt;X&gt;';
+	}
 	$pdf = ShonanOnline\ShortCode\Documents\PdfTemplate::render( $data, $type, $company, $name, $stamp, '00000000' );
 	if ( $stamp && ( ! is_file( $stamp ) || hash_file( 'sha256', $stamp ) !== $stamp_hash ) ) {
 		throw new RuntimeException( 'Rendering changed or removed the source stamp.' );

@@ -20,7 +20,7 @@ $shortcodes = array(
 	array( 'item-list01', '商品リスト01', 'Welcartの商品表示', 'カテゴリ内の商品を横長カードの縦1列で表示します。', '[sosc_wc_item_list01 slug="item-category" list="6"]', 'welcart-1280-sosc_wc_item_list01.png', 'Welcartの商品カテゴリに公開商品を登録します。', 'listを省くと5件です。' ),
 	array( 'item-list02', '商品リスト02', 'Welcartの商品表示', '商品を画像付きカードのグリッドで一覧表示します。', '[sosc_wc_item_list02 slug="item-category" list="6"]', 'welcart-1280-sosc_wc_item_list02.png', 'Welcartの商品カテゴリに公開商品を登録します。', '小画面では2列、中画面以上では3列で表示します。' ),
 	array( 'item-list03', '商品リスト03', 'Welcartの商品表示', '最低価格を示す商品カードをグリッドで一覧表示します。', '[sosc_wc_item_list03 slug="item-category" list="6"]', 'welcart-1280-sosc_wc_item_list03.png', 'Welcartの商品カテゴリに公開商品を登録します。', '小画面では2列、中画面以上では3列で表示します。' ),
-	array( 'documents', '見積書・請求書・納品書・領収書のダウンロード', 'Welcartの注文・配送', '購入者が注文・見積のメールに記載された注文番号とメールアドレスを入力し、帳票を選んでPDFを取得できます。宛名の会社・団体名と名前は任意入力できます。片方だけ入力した場合は、その項目だけを宛名に使います。', '[sosc_wc_documents]', 'welcart-320-sosc_wc_documents-20261212-v2.png', 'Welcartを有効にし、固定ページへショートコードを設置します。ハンコは「その他」タブで設定します。', '見積書は通常注文と見積状態の注文、領収書は入金済み注文だけです。ページとダウンロード先をキャッシュ対象から除外し、HTTPSで公開してください。' ),
+	array( 'documents', '見積書・請求書・納品書・領収書のダウンロード', 'Welcartの注文・配送', '購入者が注文・見積のメールに記載された注文番号とメールアドレスを入力し、帳票を選んでPDFを取得できます。宛名の会社・団体名と名前は任意入力できます。片方だけ入力した場合は、その項目だけを宛名に使います。', '[sosc_wc_documents]', 'welcart-320-sosc_wc_documents-20261212-v2.png', 'Welcartを有効にし、固定ページへショートコードを設置します。ハンコは「その他」タブで設定します。ページとダウンロード先をキャッシュ対象から除外し、HTTPSで公開してください。', '取得できない場合は、表示どおりの注文番号と注文時のメールアドレス、注文状態を確認してください。領収書の場合は「帳票と支払方法ごとの取得条件」も確認してください。' ),
 );
 
 foreach ( $shortcodes as $item ) {
@@ -30,7 +30,17 @@ foreach ( $shortcodes as $item ) {
 		'steps' => array( '表示したい固定ページまたは投稿を編集する', '「ショートコード」ブロックに記述例を貼り、必要な値を置き換える', 'プレビューで表示内容とリンク先を確認してから公開する' ),
 	);
 }
-$chapters['documents']['steps'] = array( 'Welcartを有効にし、帳票案内用の固定ページを編集する', '「ショートコード」ブロックへ [sosc_wc_documents] を配置する', 'HTTPSでフォームを確認し、テスト注文でダウンロード条件を確認する' );
+$chapters['documents']['steps'] = array( 'Welcartを有効にし、帳票案内用の固定ページを編集する', '「ショートコード」ブロックへ [sosc_wc_documents] を配置する', 'HTTPSで公開し、掲載ページと wp-admin/admin-post.php をキャッシュ対象から除外する', 'ログアウトした状態で帳票ページを開き、検証用の注文番号とメールアドレスでPDFまたは案内が表示されることを確認する' );
+$chapters['documents']['image'] = '';
+$chapters['documents']['visual_steps'] = array( '注文情報を入力', '帳票を選択', 'PDF・案内を確認' );
+$chapters['documents']['code_description'] = '次のショートコードをそのまま配置してください。';
+$chapters['documents']['details_title'] = '帳票と支払方法ごとの取得条件';
+$chapters['documents']['details'] = array(
+	'見積書は通常注文と見積状態の注文、請求書・納品書は新規受付を含む通常注文が対象です。キャンセル済みの注文は対象外です。',
+	'領収書・代金引換は、配送会社から領収書を受け取るよう案内します。',
+	'領収書・WelcartPayのカード払いは、売上計上または売上確定の成功が記録され、決済額と注文合計が一致すると取得できます。与信だけでは取得できません。',
+	'領収書・銀行振込などはWelcartで入金済みの注文が対象です。未入金や決済保留の注文には領収書を発行しません。',
+);
 
 $chapters['hide-h1'] = array( 'title' => 'H1タグ非表示', 'group' => '表示・フォーム調整', 'summary' => '指定ページの見出しH1を非表示にします。', 'preparation' => '外観のメニューで「none_h1」を作成し、対象ページを追加します。', 'steps' => array( '外観 → メニューで none_h1 を作る', '対象ページをメニューへ追加する', '湘南オンラインプラグイン → その他で「h1タグ非表示」を有効にして保存する' ), 'note' => '登録URLと表示中ページのURLが完全一致した場合に適用します。' );
 $chapters['top-margin'] = array( 'title' => 'コンテンツ上余白の調整', 'group' => '表示・フォーム調整', 'summary' => '指定ページの本文上側の余白をなくします。', 'preparation' => '外観のメニューで「none_contents_top_margin」を作成します。', 'steps' => array( '対象ページを none_contents_top_margin に追加する', '湘南オンラインプラグイン → その他で機能を有効にする', '保存後、対象ページの上余白を確認する' ), 'note' => '対象外ページの余白は変更しません。' );

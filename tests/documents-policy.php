@@ -5,6 +5,26 @@ require dirname( __DIR__ ) . '/src/so-short-code/documents/Download.php';
 
 use ShonanOnline\ShortCode\Documents\Download;
 
+function usces_get_payments_by_name( $name ) {
+	return array( 'settlement' => array( '代引き（テスト）' => 'COD', '銀行振込' => 'BT', 'WelcartPay' => 'acting_welcart_card', '無効な支払方法' => '#NONE#' )[ $name ] ?? null );
+}
+
+final class WELCARTPAY_SETTLEMENT {
+	public static $history = array();
+
+	public static function get_instance() {
+		return new self();
+	}
+
+	public function get_acting_history_log( $key ) {
+		return '42_card-reference' === $key ? self::$history : array();
+	}
+}
+
+function usces_unserialize( $value ) {
+	return $value;
+}
+
 // Exercise the unavailable page before any output makes headers_sent() true.
 function add_shortcode( $tag, $callback ) {
 	$GLOBALS['test_shortcode'][ $tag ] = $callback;
@@ -63,13 +83,16 @@ $cases = array(
 	array( 'estimate', 'bill', false ),
 	array( 'estimate', 'nohin', false ),
 	array( 'estimate,receipted', 'receipt', false ),
-	array( 'receipted', 'receipt', true ),
+	array( 'receipted', 'receipt', false ),
 	array( 'receipted,pending', 'receipt', false ),
 	array( 'receipted,noreceipt', 'receipt', false ),
 	array( 'cancel,receipted', 'receipt', false ),
-	array( '', 'mitumori', false ),
+	array( '', 'mitumori', true ),
+	array( '', 'bill', true ),
 	array( ' ', 'bill', false ),
-	array( '', 'nohin', false ),
+	array( '', 'nohin', true ),
+	array( '', 'receipt', false ),
+	array( 'completion,', 'receipt', false ),
 	array( ',', 'mitumori', false ),
 	array( ', ,', 'bill', false ),
 	array( ',,', 'nohin', false ),
@@ -77,15 +100,119 @@ $cases = array(
 	array( ', ordering, ', 'bill', true ),
 	array( ', cancel, receipted, ', 'receipt', false ),
 	array( 'ordering', 'unknown', false ),
+	array( 'receipted', 'receipt', false, '代引き（テスト）' ),
+	array( 'receipted', 'receipt', false, '代金引換' ),
+	array( 'receipted', 'receipt', true, '銀行振込' ),
+	array( 'receipted', 'receipt', false, '削除された代引き設定' ),
+	array( 'receipted', 'receipt', false, '無効な支払方法' ),
+	array( 'receipted', 'bill', true, '削除された代引き設定' ),
+	array( 'receipted', 'bill', true, '代引き（テスト）' ),
 );
 
 foreach ( $cases as $case ) {
-	$actual = Download::allowed( array( 'order_status' => $case[0] ), $case[1] );
+	$actual = Download::allowed( array( 'order_status' => $case[0], 'order_payment_name' => $case[3] ?? null ), $case[1] );
 	if ( $actual !== $case[2] ) {
 		fwrite( STDERR, "Unexpected eligibility: {$case[0]} / {$case[1]}\n" );
 		exit( 1 );
 	}
 }
+
+$GLOBALS['usces'] = new class {
+	public function get_order_meta_value( $key, $id ) {
+		return 'acting_welcart_card' === $key && 42 === $id ? array( 'MerchantFree1' => 'card-reference' ) : array();
+	}
+};
+foreach ( array(
+	array( '1Gathering', 'OK', '1000', '', true ),
+	array( '1Capture', 'OK', 1000, '', true ),
+	array( '1Auth', 'OK', 1000, 'receipted', false ),
+	array( '1Delete', 'OK', 1000, 'receipted', false ),
+	array( '1Capture', 'NG', 1000, '', false ),
+	array( '1Capture', 'OK', 900, '', false ),
+	array( '1Capture', 'OK', null, '', false ),
+	array( '1Capture', 'OK', 1000, 'cancel', false ),
+	array( '1Capture', 'OK', 1000, 'pending', false ),
+) as $case ) {
+	WELCARTPAY_SETTLEMENT::$history = array( array(
+		'ID' => 1,
+		'datetime' => '2026-12-28 12:00:00',
+		'log' => array( 'OperateId' => $case[0], 'ResponseCd' => $case[1], 'Amount' => $case[2] ),
+	) );
+	$order = array( 'ID' => 42, 'order_status' => $case[3], 'order_payment_name' => 'WelcartPay', 'total' => '1000.00' );
+	if ( $case[4] !== Download::allowed( $order, 'receipt' ) ) {
+		throw new RuntimeException( 'Unexpected WelcartPay receipt eligibility.' );
+	}
+}
+echo "WelcartPay receipt eligibility: 9 cases passed\n";
+
+$rounded_total_order = array( 'ID' => 42, 'order_status' => '', 'order_payment_name' => 'WelcartPay', 'total' => 0.1 + 0.2 );
+foreach ( array( '0.30' => true, '0.301' => false ) as $amount => $expected ) {
+	WELCARTPAY_SETTLEMENT::$history = array( array(
+		'ID' => 1,
+		'datetime' => '2026-12-28 12:00:00',
+		'log' => array( 'OperateId' => '1Capture', 'ResponseCd' => 'OK', 'Amount' => $amount ),
+	) );
+	if ( $expected !== Download::allowed( $rounded_total_order, 'receipt' ) ) {
+		throw new RuntimeException( 'Unexpected WelcartPay decimal total comparison.' );
+	}
+}
+echo "WelcartPay decimal total comparison: 2 cases passed\n";
+
+$sale = array(
+	'ID' => 10,
+	'datetime' => '2026-12-28 12:00:00',
+	'log' => array( 'OperateId' => '1Gathering', 'ResponseCd' => 'OK', 'Amount' => 1000 ),
+);
+$order['order_status'] = '';
+foreach ( array(
+	array( '1Delete', 'OK', false ),
+	array( '1ReAuth', 'OK', false ),
+	array( '1Delete', 'NG', true ),
+	array( '1Capture', 'OK', true ),
+) as $case ) {
+	$event = $sale;
+	$event['ID'] = 11;
+	$event['log']['OperateId'] = $case[0];
+	$event['log']['ResponseCd'] = $case[1];
+	WELCARTPAY_SETTLEMENT::$history = array( $sale, $event );
+	if ( $case[2] !== Download::allowed( $order, 'receipt' ) ) {
+		throw new RuntimeException( 'Unexpected WelcartPay result for consecutive events in the same second.' );
+	}
+}
+echo "WelcartPay same-second settlement events: 4 cases passed\n";
+
+foreach ( array(
+	array( '1Gathering', 'OK', 900, 900, true ),
+	array( '1Capture', 'OK', 900, 1000, false ),
+	array( '1Auth', 'OK', 900, 900, false ),
+	array( '1Delete', 'OK', 900, 900, false ),
+	array( '1Gathering', 'NG', 900, 1000, true ),
+	array( '1Gathering', 'OK', null, 1000, false ),
+) as $case ) {
+	$first = $sale;
+	$first['log']['OperateId'] = $case[0];
+	$change = $sale;
+	$change['ID'] = 11;
+	$change['log'] = array( 'OperateId' => '1Change', 'ResponseCd' => $case[1], 'Amount' => $case[2] );
+	WELCARTPAY_SETTLEMENT::$history = array( $change, $first );
+	$order['total'] = $case[3];
+	if ( $case[4] !== Download::allowed( $order, 'receipt' ) ) {
+		throw new RuntimeException( 'Unexpected WelcartPay receipt eligibility after a payment amount change.' );
+	}
+}
+echo "WelcartPay payment amount changes: 6 cases passed\n";
+
+WELCARTPAY_SETTLEMENT::$history = array( $sale );
+$order = array( 'ID' => 42, 'order_status' => '', 'order_payment_name' => '削除されたカード設定', 'total' => 1000 );
+if ( ! Download::allowed( $order, 'receipt' ) ) {
+	throw new RuntimeException( 'A verified card sale was rejected after removing its payment configuration.' );
+}
+$order['ID'] = 43;
+$order['order_status'] = 'receipted';
+if ( Download::allowed( $order, 'receipt' ) ) {
+	throw new RuntimeException( 'A missing payment type without a verified sale was accepted.' );
+}
+echo "Historical payment configuration: 2 cases passed\n";
 echo "Document eligibility: " . count( $cases ) . " cases passed\n";
 
 $valid_pdf = new ReflectionMethod( Download::class, 'valid_pdf' );
@@ -186,8 +313,8 @@ echo "PDF calendar dates: " . count( $date_cases ) . " cases passed\n";
 
 $option_text = new ReflectionMethod( ShonanOnline\ShortCode\Documents\PdfTemplate::class, 'option_text' );
 $option_cases = array(
-	array( 'one%0Atwo', "one\ntwo" ),
-	array( array( 'first%20value', array( 'second', 'third%2Bvalue' ) ), 'first value, second, third+value' ),
+	array( 'one%0Atwo', 'one%0Atwo' ),
+	array( array( 'first%20value', array( 'second', 'third+value' ) ), 'first%20value, second, third+value' ),
 	array( array( null, new stdClass(), '0' ), '0' ),
 );
 foreach ( $option_cases as list( $input, $expected ) ) {

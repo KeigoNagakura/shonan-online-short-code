@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 				<tr>
 					<td><?php esc_html_e( '帳票', 'so-short-code' ); ?></td>
 					<td><?php esc_html_e( '請求書・領収書', 'so-short-code' ); ?></td>
-					<td><span class="fw-bold">[sosc_wc_documents]</span><br><?php esc_html_e( 'Welcartが有効な場合のみ使用できます。固定ページのショートコードブロックに配置してください。注文時のメールアドレスと注文番号でPDFを取得。領収書は入金済みのみ。キャンセル・見積りは対象外です。', 'so-short-code' ); ?></td>
+					<td><span class="fw-bold">[sosc_wc_documents]</span><br><?php esc_html_e( 'Welcartが有効な場合に、固定ページのショートコードブロックへ配置します。注文時のメールアドレスと表示注文番号で帳票を取得できます。領収書は支払方法に応じて発行または案内を表示します。', 'so-short-code' ); ?></td>
 				</tr>
 				<!-- ================================================================== -->
 				<tr>
