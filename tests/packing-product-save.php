@@ -131,10 +131,13 @@ try {
 	foreach ( $features as $key => $label ) {
 		sosc_set_value( Settings::key( $key ), '1' );
 	}
+	// An old tab still lacks all checkboxes even though a second tab enabled them.
+	$_POST['sosc_packing_controls'] = '';
+	Admin::save_product_box( $id, $item );
 	ob_start();
 	Admin::product_box( $item );
 	$visible = ob_get_clean();
-	if ( 2 !== substr_count( $visible, 'checked=' ) || ! str_contains( $visible, '[width]" value="135"' ) || ! str_contains( $visible, '<td>100</td>' ) ) {
+	if ( 2 !== substr_count( $visible, 'checked=' ) || ! str_contains( $visible, '[width]" value="135"' ) || ! str_contains( $visible, '[weight]" value="100"' ) ) {
 		throw new RuntimeException( 'Hidden product settings were lost.' );
 	}
 	echo "Packing product save and redisplay: passed\n";

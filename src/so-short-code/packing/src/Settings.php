@@ -10,6 +10,7 @@ namespace ShonanOnline\ShortCode\Packing;
 final class Settings {
 	const REVISION_KEY                 = 'packing_revision';
 	const READY_KEY                    = 'packing_runtime_ready';
+	const DRAFT_KEY                    = 'packing_settings_draft';
 	const FIXED_SKU_LIMIT              = '20';
 	const FIXED_ATTENTION_HOURS        = '24';
 	const FIXED_OVERDUE_HOURS          = '48';
@@ -224,9 +225,35 @@ final class Settings {
 		);
 	}
 
-	public static function save( $input ) {
+	/** Only the setup screens read drafts. Checkout always reads the applied settings. */
+	public static function draft() {
+		$draft = json_decode( (string) sosc_get_value( self::DRAFT_KEY, '' ), true );
+		if ( ! is_array( $draft ) || array_diff_key( self::schema(), $draft ) ) {
+			return null;
+		}
+		$clean = self::validate( $draft );
+		return is_wp_error( $clean ) ? null : $clean;
+	}
+
+	public static function editing() {
+		return self::draft() ?? self::all();
+	}
+
+	public static function product_controls() {
+		$draft = self::draft();
+		$flags = array();
+		foreach ( array( 'use_weight', 'use_cool', 'use_keep_flat', 'use_margin' ) as $key ) {
+			$flags[ $key ] = $draft[ $key ] ?? self::get( $key );
+		}
+		return $flags;
+	}
+
+	public static function save( $input, $allow_draft = false ) {
 		if ( get_option( 'sosc_settings_migration_blocked', false ) ) {
 			return new \WP_Error( 'settings_migration_blocked', '既存設定に重複した異なる値があります。設定移行を解決するまで箱詰め設定を保存できません。' );
+		}
+		if ( $allow_draft && empty( $input['use_weight'] ) ) {
+			$input['weight_limit'] = self::editing()['weight_limit'];
 		}
 		$clean = self::validate( $input );
 		if ( is_wp_error( $clean ) ) {
@@ -236,6 +263,11 @@ final class Settings {
 		if ( '1' === $clean['enabled'] ) {
 			$readiness = Readiness::check( $clean );
 			if ( $readiness->has_errors() ) {
+				$incomplete = array( 'boxes_missing', 'sku_settings_missing', 'sku_box_missing', 'sku_region_shipping_missing', 'individual_delivery_missing', 'individual_region_shipping_missing' );
+				if ( $allow_draft && ! array_diff( $readiness->get_error_codes(), $incomplete ) ) {
+					$result = sosc_set_value( self::DRAFT_KEY, $clean );
+					return is_wp_error( $result ) ? $result : 'draft';
+				}
 				return $readiness;
 			}
 		}
@@ -250,7 +282,12 @@ final class Settings {
 				return $result;
 			}
 		}
-		$result = self::bump_revision();
+		$result = sosc_set_value( self::DRAFT_KEY, '' );
+		if ( is_wp_error( $result ) ) {
+			$wpdb->query( 'ROLLBACK' );
+			return $result;
+		}
+		$result = self::bump_revision( false );
 		if ( is_wp_error( $result ) ) {
 			$wpdb->query( 'ROLLBACK' );
 			return $result;
@@ -285,12 +322,13 @@ final class Settings {
 		return max( 1, (int) sosc_get_value( self::REVISION_KEY, '1' ) );
 	}
 
-	public static function bump_revision() {
+	public static function bump_revision( $recheck = true ) {
 		$result = sosc_set_value( self::REVISION_KEY, (string) ( self::revision() + 1 ) );
 		if ( is_wp_error( $result ) ) {
 			return $result;
 		}
-		if ( self::feature_selected() ) {
+		// Only a successful basic settings save may start calculation.
+		if ( $recheck && self::enabled() ) {
 			$readiness = Readiness::check();
 			$result    = self::set_runtime_ready( ! $readiness->has_errors() );
 			if ( is_wp_error( $result ) ) {
