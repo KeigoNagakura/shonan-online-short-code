@@ -1,6 +1,6 @@
 # wp-plugin Agent・Skill一覧
 
-- 初版: 2026-09-30、最終更新日: 2026-10-20
+- 初版 2026-09-30、最終更新日 2026-12-29
 - 対象: `project/wp-plugin`
 
 この文書は、wp-plugin固有のAgent・Skillを管理するプロジェクト内台帳である。会社共通のAgent・Skill台帳へプログラム固有処理を混在させない。
@@ -17,6 +17,7 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | wp-plugin-db-snapshot | テストDBスナップショット（廃止） | PR・main同期とDBの自動連動を停止した記録 | 使用しない | PR、main同期、本番DB、通常作業 | wp-pluginの旧ローカルDB運用 | なし。DB保全は明示依頼で別途判断 | retired | [SKILL.md](../.agents/skills/wp-plugin-db-snapshot/SKILL.md) | 2026-11-10 |
 | wp-plugin-visual-regression | デザイン回帰確認 | 公開画面と管理画面を実ブラウザで撮影し、正規デザインキャプチャと比較する | CSS・HTML・ショートコード・管理画面など表示に影響する修正後 | 表示に影響しない変更、基準画像の無審査更新 | wp-pluginのローカル開発画面 | 必要時に`verification-review` | active | [SKILL.md](../.agents/skills/wp-plugin-visual-regression/SKILL.md) | 2026-10-20 |
+| wp-plugin-pr-reporting | PR前の更新履歴と配布バージョン報告 | PR作成前にプラグインの更新履歴を更新し、作成後にPRの状態と配布バージョンを報告する | プラグインのPR作成時、または対象PRのバージョン確認時 | 配布やデプロイの実行 | 湘南オンラインプラグインのPRとGitHub Release | なし | active | [SKILL.md](../.agents/skills/wp-plugin-pr-reporting/SKILL.md) | 2026-12-29 |
 
 ## 関連実装
 

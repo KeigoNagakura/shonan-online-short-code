@@ -71,14 +71,7 @@ function sosc_info_list03( $atts ) {
 		);
 	}
 	// データを取得
-	$cat_posts = get_posts(
-		array(
-			'category_name'  => $atts['slug'],
-			'posts_per_page' => $list_count,     // 表示件数
-			'orderby'        => 'date',                // 表示順の基準
-			'order'          => 'DESC',                  // 昇順・降順
-		)
-	);
+	$cat_posts = sosc_get_info_posts( $atts['slug'], $list_count );
 	// タイトル分解
 	$tmp_list = array();
 	foreach ( $cat_posts as $post ) {

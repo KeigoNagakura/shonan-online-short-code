@@ -28,7 +28,9 @@ def is_distributable_path(relative: Path) -> bool:
         return False
     if relative.as_posix() == "update/so-short-code.json":
         return False
-    if any(part.lower().endswith("_old") or re.search(r"(?i)_old_?\d{8}$|_\d{8}_old$", part) for part in relative.parts):
+    # Archive suffixes refer to the basename before the file extension.
+    if any(re.search(r"_old(?:_?\d{8})?$", part, re.IGNORECASE)
+           for part in (*relative.parts, relative.stem)):
         return False
     return True
 

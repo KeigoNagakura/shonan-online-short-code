@@ -243,17 +243,17 @@ foreach ($cases as [$state, $selected, $ready, $active, $expected_menus]) {
 			}
 		}
 		$save = new ReflectionMethod(WelcartIntegration::class, 'save_temporary');
-		if (!$save->invoke(null, ['status' => 'individual', 'shipping' => 0], 'fixture-fingerprint')
+		if (!$save->invoke(null, ['status' => 'individual', 'shipping' => 0], 'fixture-fingerprint', $usces->get_current_pre_order_id(), $usces->cart->get_entry())
 			|| $wpdb->updated_data['checkout_consented_at'] !== $wpdb->row->checkout_consented_at) {
 			throw new RuntimeException('An unchanged quote lost its recorded consent.');
 		}
 		$usces->cart->quantity = 2;
-		if (!$save->invoke(null, ['status' => 'individual', 'shipping' => 0], 'fixture-fingerprint')
+		if (!$save->invoke(null, ['status' => 'individual', 'shipping' => 0], 'fixture-fingerprint', $usces->get_current_pre_order_id(), $usces->cart->get_entry())
 			|| $wpdb->updated_data['checkout_consented_at'] !== null) {
 			throw new RuntimeException('Consent carried over to a changed quantity with the same shipping charge.');
 		}
 		$usces->cart->quantity = 1;
-		if (!$save->invoke(null, ['status' => 'individual', 'shipping' => 800], 'fixture-fingerprint')
+		if (!$save->invoke(null, ['status' => 'individual', 'shipping' => 800], 'fixture-fingerprint', $usces->get_current_pre_order_id(), $usces->cart->get_entry())
 			|| $wpdb->updated_data['checkout_consented_at'] !== null) {
 			throw new RuntimeException('Consent carried over to a changed shipping charge.');
 		}

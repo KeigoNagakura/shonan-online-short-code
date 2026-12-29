@@ -354,10 +354,11 @@ final class Calculator {
 	private function shipping_amount( $charge_id, $country, $pref ) {
 		global $usces;
 		$index = $usces->get_shipping_charge_index( $charge_id );
-		if ( false === $index || ! isset( $usces->options['shipping_charge'][ $index ][ $country ][ $pref ] ) ) {
+		$amount = false === $index ? null : ( $usces->options['shipping_charge'][ $index ][ $country ][ $pref ] ?? null );
+		if ( ! Readiness::valid_shipping_amount( $amount ) ) {
 			throw new \RuntimeException( 'Shipping charge is not configured.' );
 		}
-		return (float) $usces->options['shipping_charge'][ $index ][ $country ][ $pref ];
+		return (float) $amount;
 	}
 
 	private function individual_charge_id( $delivery_id, $post_id ) {

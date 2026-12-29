@@ -26,8 +26,8 @@ function sosc_get_value( $param_name, $default = null ) {
 	return ( null === $val ) ? $default : $val;
 }
 
-/** Read a fixed group of settings with one query. Later duplicate rows win. */
-function sosc_get_values( $param_names ) {
+/** Strict reads return WP_Error instead of treating failure or conflicting rows as defaults. */
+function sosc_get_values( $param_names, $strict = false ) {
 	global $wpdb;
 	$names = array_values( array_unique( array_filter( array_map( 'sanitize_key', (array) $param_names ) ) ) );
 	if ( ! $names ) {
@@ -36,9 +36,16 @@ function sosc_get_values( $param_names ) {
 	$table = $wpdb->prefix . 'so_short_code';
 	$placeholders = implode( ', ', array_fill( 0, count( $names ), '%s' ) );
 	$rows = $wpdb->get_results( $wpdb->prepare( "SELECT param_name, param_value FROM {$table} WHERE param_name IN ({$placeholders}) ORDER BY id ASC", $names ), ARRAY_A );
+	if ( $strict && ( ! is_array( $rows ) || $wpdb->last_error ) ) {
+		return new WP_Error( 'settings_read_failed', '設定を読み取れませんでした。データベースの状態を確認してください。' );
+	}
 	$values = array();
 	foreach ( (array) $rows as $row ) {
-		$values[ $row['param_name'] ] = $row['param_value'];
+		$key = $row['param_name'];
+		if ( $strict && ( ! in_array( $key, $names, true ) || ( array_key_exists( $key, $values ) && $values[ $key ] !== $row['param_value'] ) ) ) {
+			return new WP_Error( 'settings_conflict', '設定名または設定値に不整合があります。重複設定を確認してください。' );
+		}
+		$values[ $key ] = $row['param_value'];
 	}
 	return $values;
 }
@@ -71,6 +78,9 @@ function sosc_set_value( $param_name, $param_value ) {
 	$exists = $wpdb->get_var(
 		$wpdb->prepare( "SELECT id FROM {$table} WHERE param_name = %s ORDER BY id DESC LIMIT 1", $param_name )
 	);
+	if ( $wpdb->last_error ) {
+		return new WP_Error( 'settings_lookup_failed', '既存設定を確認できなかったため、保存を中止しました。' );
+	}
 
 	if ( $exists ) {
 		$ok = $wpdb->update(

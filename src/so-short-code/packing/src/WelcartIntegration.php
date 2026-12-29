@@ -85,7 +85,8 @@ final class WelcartIntegration {
 		foreach ( $boxes as $box ) {
 			$method_index = $usces->get_delivery_method_index( $box->delivery_method_id );
 			$charge_index = $usces->get_shipping_charge_index( $box->shipping_charge_id );
-			if ( false === $method_index || false === $charge_index || empty( $usces->options['delivery_method'][ $method_index ]['cool_category'] ) || ! isset( $usces->options['shipping_charge'][ $charge_index ][ $country ][ $pref ] ) ) {
+			if ( false === $method_index || false === $charge_index || empty( $usces->options['delivery_method'][ $method_index ]['cool_category'] )
+				|| ! Readiness::valid_shipping_amount( $usces->options['shipping_charge'][ $charge_index ][ $country ][ $pref ] ?? null ) ) {
 				continue;
 			}
 			$valid[] = (int) $box->delivery_method_id;
@@ -173,6 +174,7 @@ final class WelcartIntegration {
 	}
 
 	public static function shipping( $charge, $cart, $entry ) {
+		global $usces;
 		if ( ! Settings::enabled() ) {
 			self::$fingerprint = null;
 			self::$result      = null;
@@ -184,6 +186,8 @@ final class WelcartIntegration {
 			'pref'    => ! empty( $entry['delivery']['pref'] ) ? $entry['delivery']['pref'] : ( isset( $entry['customer']['pref'] ) ? $entry['customer']['pref'] : '' ),
 		);
 		$free_shipping = self::has_free_shipping( $cart );
+		$pre_order_id = self::current_pre_order_id();
+		$checkout = $pre_order_id ? $usces->cart->get_entry() : array();
 		$fingerprint   = hash(
 			'sha256',
 			wp_json_encode(
@@ -193,6 +197,8 @@ final class WelcartIntegration {
 					isset( $entry['order']['delivery_method'] ) ? $entry['order']['delivery_method'] : null,
 					$charge,
 					$free_shipping,
+					$pre_order_id,
+					$checkout['order']['payment_name'] ?? '',
 					Settings::revision(),
 				)
 			)
@@ -244,7 +250,7 @@ final class WelcartIntegration {
 			),
 			'individual' === $result['status'] ? 'warning' : 'info'
 		);
-		if ( ! self::save_temporary( $result, $fingerprint ) ) {
+		if ( ! self::save_temporary( $result, $fingerprint, $pre_order_id, $checkout ) ) {
 			$error_id     = wp_generate_uuid4();
 			self::$error  = new \WP_Error( 'packing_result_save_failed', '現在、この配送方法を確定できません。時間をおいて再度お試しください。エラーID: ' . $error_id );
 			self::$result = null;
@@ -536,16 +542,18 @@ final class WelcartIntegration {
 		return false;
 	}
 
-	private static function save_temporary( $result, $fingerprint ) {
+	private static function save_temporary( $result, $fingerprint, $pre_order_id, $entry ) {
 		global $wpdb, $usces;
-		$pre_order_id = self::current_pre_order_id();
 		if ( ! $pre_order_id ) {
 			return true;
 		}
 		$now              = Database::now();
-		$entry            = $usces->cart->get_entry();
 		$payment          = isset( $entry['order']['payment_name'] ) ? $usces->getPayments( $entry['order']['payment_name'] ) : array();
-		$external         = ! empty( $payment['settlement'] ) && ! in_array( $payment['settlement'], array( 'COD', 'transfer', 'blank' ), true );
+		$external         = false;
+		if ( ! empty( $payment['settlement'] ) ) {
+			$nonacting = apply_filters( 'usces_filter_nonacting_settlements', $usces->nonacting_settlements ?? array( 'COD', 'installment', 'transferAdvance', 'transferDeferred' ) );
+			$external  = ! in_array( $payment['settlement'], array_merge( (array) $nonacting, array( 'transfer', 'blank' ) ), true );
+		}
 		$snapshot         = array(
 			'schema_version'   => 1,
 			'library_version'  => '3.12.1',

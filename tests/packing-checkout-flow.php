@@ -50,7 +50,7 @@ try {
 		public function getItemDivision( $id ) { return $this->service_post_id === (int) $id ? 'service' : 'shipped'; }
 		public function getItemIndividualSCharge( $id ) { return $this->individual_post_id === (int) $id; }
 		public function get_current_pre_order_id() { return $this->pre_id; }
-		public function getPayments( $name ) { return array( 'settlement' => 'fixture-external' === $name ? 'test_gateway' : 'transfer' ); }
+		public function getPayments( $name ) { return array( 'settlement' => $name ); }
 	};
 	$usces->cart = new class {
 		public $entry;
@@ -68,15 +68,31 @@ try {
 		throw new RuntimeException( 'Unpackable SKU remained purchasable.' );
 	}
 	$wpdb->update( $packing_skus, array( 'width' => 10 ), array( 'post_id' => $post_id, 'sku_meta_id' => $meta_id ) );
-	foreach ( array( 'fixture-transfer' => false, 'fixture-external' => true ) as $payment => $external ) {
+	foreach ( array( 'transferAdvance' => false, 'transferDeferred' => false, 'installment' => false, 'COD' => false, 'transfer' => false, 'test_gateway' => true ) as $payment => $external ) {
 		$usces->pre_id = 'sosc-checkout-' . wp_generate_uuid4();
 		$entry = array( 'delivery' => array( 'country' => 'JP', 'pref' => '東京都' ), 'order' => array( 'delivery_method' => 101, 'payment_name' => $payment ) );
 		$usces->cart->entry = $entry;
-		$charge = \ShonanOnline\ShortCode\Packing\WelcartIntegration::shipping( $external ? 881 : 880, $cart, $entry );
+		$charge = \ShonanOnline\ShortCode\Packing\WelcartIntegration::shipping( 880, $cart, $entry );
 		$row = $wpdb->get_row( $wpdb->prepare( "SELECT status,snapshot,shipping_total FROM {$orders} WHERE pre_order_id=%s", $usces->pre_id ), ARRAY_A );
 		$snapshot = $row ? json_decode( $row['snapshot'], true ) : null;
 		if ( 880.0 !== (float) $charge || ! $row || 'temporary' !== $row['status'] || ! is_array( $snapshot ) || 'packed' !== $snapshot['result']['status'] || $external !== $snapshot['external_payment'] ) {
 			throw new RuntimeException( 'Checkout snapshot or payment classification failed: ' . $payment . ' charge=' . (string) $charge . ' row=' . wp_json_encode( $row ) . ' snapshot=' . wp_json_encode( $snapshot ) );
+		}
+		if ( 'transferDeferred' === $payment ) {
+			$entry['order']['payment_name'] = 'test_gateway';
+			$usces->cart->entry = $entry;
+			\ShonanOnline\ShortCode\Packing\WelcartIntegration::shipping( 880, $cart, $entry );
+			$updated = json_decode( $wpdb->get_var( $wpdb->prepare( "SELECT snapshot FROM {$orders} WHERE pre_order_id=%s", $usces->pre_id ) ), true );
+			if ( true !== $updated['external_payment'] ) {
+				throw new RuntimeException( 'External payment change was not saved.' );
+			}
+			$entry['order']['payment_name'] = 'installment';
+			$usces->cart->entry = $entry;
+			\ShonanOnline\ShortCode\Packing\WelcartIntegration::shipping( 880, $cart, $entry );
+			$updated = json_decode( $wpdb->get_var( $wpdb->prepare( "SELECT snapshot FROM {$orders} WHERE pre_order_id=%s", $usces->pre_id ) ), true );
+			if ( false !== $updated['external_payment'] || 'installment' !== $updated['payment_name'] ) {
+				throw new RuntimeException( 'Payment change was not saved.' );
+			}
 		}
 		$order_id = random_int( 1000000000, 1999999999 );
 		$args = array( 'order_id' => $order_id, 'entry' => array( 'reserve' => array( 'pre_order_id' => $usces->pre_id ) ) );
@@ -88,6 +104,20 @@ try {
 		}
 	}
 	$individual_post_id = $post_id + 1;
+	$calculator = new \ShonanOnline\ShortCode\Packing\Calculator();
+	foreach ( array( '', 'invalid', '-5', '1e400', null ) as $invalid_charge ) {
+		$usces->options['shipping_charge'][0]['JP']['東京都'] = $invalid_charge;
+		$result = $calculator->calculate( $cart, $entry );
+		if ( ! is_wp_error( $result ) || 'no_available_box' !== $result->get_error_code() ) {
+			throw new RuntimeException( 'Invalid destination charge was accepted.' );
+		}
+	}
+	$usces->options['shipping_charge'][0]['JP']['東京都'] = '0';
+	$result = $calculator->calculate( $cart, $entry );
+	if ( ! is_array( $result ) || 0.0 !== (float) $result['shipping'] ) {
+		throw new RuntimeException( 'A valid zero charge was rejected.' );
+	}
+	$usces->options['shipping_charge'][0]['JP']['東京都'] = 880;
 	$individual_code = 'sosc-individual-' . wp_generate_uuid4();
 	if ( 1 !== $wpdb->insert( $sku_table, array( 'post_id' => $individual_post_id, 'code' => $individual_code, 'name' => 'individual fixture', 'price' => 1000, 'weight' => '30000' ) ) ) {
 		throw new RuntimeException( 'Could not insert individual-charge SKU.' );

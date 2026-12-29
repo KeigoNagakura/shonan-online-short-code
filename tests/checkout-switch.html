@@ -1,0 +1,148 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Welcart checkout switching regression</title>
+<!-- Supply WordPress jquery.min.js next to this fixture. No server or order submission. -->
+<script src="jquery.min.js"></script>
+<link rel="stylesheet" href="../src/so-short-code/css/wc_pick_up_in_store.css">
+<form id="delivery-info">
+<table><tbody>
+<tr><th>配送方法</th><td><select id="delivery_method_select">
+<option value="0">配送</option><option value="1">店頭受け取り</option>
+</select></td></tr>
+<tr><th>到着希望日</th><td><select id="delivery_date_select">
+<option value="">指定しない</option><option value="d">翌日</option>
+</select></td></tr>
+</tbody></table>
+<table class="customer_form"><tr><td>
+<input name="dest" id="delivery_flag1" type="radio">
+<input name="dest" id="delivery_flag2" type="radio" checked>
+</td></tr></table>
+<table id="delivery_table"><tr><td>住所</td></tr></table>
+<table><tbody>
+<tr><th>任意</th><td><input id="optional" name="custom_order[note]" value="保存"></td></tr>
+<tr><th>必須</th><td><input id="required" name="custom_order[required]" required></td></tr>
+<tr><th>設定済み</th><td><input id="inactive" name="custom_order[inactive]" disabled></td></tr>
+</tbody></table>
+<dl id="payments">
+<dt><input name="offer[payment_name]" type="radio" data-sosc-payment-type="cod" value="着払い" checked>着払い</dt>
+<dd>説明</dd>
+<dt><input name="offer[payment_name]" type="radio" value="振込">振込</dt>
+</dl>
+</form>
+<output id="result">pending</output>
+<script>
+// Capture the server markup before the plugin hides any payment rows.
+const original = document.querySelector('#payments').innerHTML;
+if (location.hash === '#service') {
+    document.querySelector('#delivery_method_select').innerHTML = '<option value="0">サービス商品</option>';
+}
+</script>
+<script src="../src/so-short-code/js/short-code/wc_pick_up_in_store.js"></script>
+<script src="../src/so-short-code/js/short-code/wc_service_item_store.js"></script>
+<script>
+window.addEventListener('error', event => { document.querySelector('#result').textContent = event.message; });
+jQuery(async function ($) {
+    const failures = [];
+    const check = (ok, name) => { if (!ok) failures.push(name); };
+    const tick = () => new Promise(resolve => setTimeout(resolve, 15));
+    const method = $('#delivery_method_select');
+    const payments = $('#payments');
+    const cod = () => payments.find('[data-sosc-payment-type="cod"]');
+    const transfer = () => payments.find('[value="振込"]');
+    const date = $('#delivery_date_select');
+    async function verifyValidPayment() {
+        payments.html(original.replace(' checked', '') +
+            '<dt><input type="radio" name="offer[payment_name]" value="カード" checked>カード</dt>');
+        await tick();
+        check(cod().is(':hidden') && payments.find('[value="カード"]').is(':checked'), 'valid payment retained');
+    }
+    if (location.hash === '#service') {
+        check(method.is(':hidden') && cod().is(':hidden') && transfer().is(':checked'), 'service initial');
+        payments.html(original);
+        await tick();
+        check(cod().is(':hidden') && transfer().is(':checked'), 'service payment replacement');
+        await verifyValidPayment();
+        payments.find('[value="カード"]').prop('disabled', true);
+        await tick();
+        check(transfer().is(':checked'), 'payment disabled after selection');
+        $('#optional').prop('required', true);
+        await tick();
+        check($('#optional').is(':enabled:visible'), 'required after service selection');
+        $('#optional').prop('required', false);
+        await tick();
+        check($('#optional').is(':disabled') && $('#required').is(':visible'), 'service order fields');
+        method.append('<option value="1">店頭受け取り</option><option value="2">配送</option>');
+        await tick();
+        check(method.is(':visible') && date.is(':visible') && cod().is(':visible'), 'multiple delivery options');
+        check($('#optional').is(':enabled:visible') && $('#optional').val() === '保存' && $('#inactive').is(':disabled'), 'restore order fields');
+        check($('#delivery_flag2').is(':checked') && $('#delivery_table').is(':visible'), 'restore service address');
+        method.val('1').trigger('change');
+        await tick();
+        check(cod().is(':hidden') && date.val() === 'd' && $('#delivery_flag1').is(':checked'), 'pickup added later');
+        method.val('2').trigger('change');
+        await tick();
+        check(cod().is(':visible') && $('#delivery_flag2').is(':checked'), 'leave added pickup');
+        method.find('option[value!="0"]').prop('disabled', true);
+        await tick();
+        check(method.is(':hidden') && method.val() === '0' && cod().is(':hidden'), 'disabled alternatives');
+        method.find('option[value="2"]').prop('disabled', false);
+        await tick();
+        check(method.is(':visible') && cod().is(':visible') && $('#optional').is(':enabled'), 'enabled alternative');
+        $('#result').text(failures.length ? failures.join(', ') : 'PASS');
+        return;
+    }
+    check($('#delivery_flag2').is(':checked') && cod().is(':checked'), 'initial selection');
+    method.val('1').trigger('change');
+    await tick();
+    check(date.val() === 'd' && $('#delivery_table').is(':hidden'), 'pickup date/address');
+    check(cod().is(':hidden') && transfer().is(':checked'), 'fallback payment');
+    payments.html(original);
+    await tick();
+    check(cod().is(':hidden') && transfer().is(':checked'), 'payment replacement');
+    method.html('<option value="0">配送</option><option value="1">店頭受け取り</option>');
+    await tick();
+    check($('#delivery_table').is(':visible') && $('#delivery_flag2').is(':checked'), 'address restoration');
+    check(date.val() === '' && date.find('option').length === 2, 'date restoration');
+    check(cod().is(':visible') && transfer().is(':checked'), 'normal payment');
+    method.val('1').trigger('change');
+    date.html('<option value="">指定しない</option><option value="new">明後日</option>');
+    await tick();
+    check(date.val() === 'new', 'new dates');
+    await verifyValidPayment();
+    method.val('0').trigger('change');
+    await tick();
+    check(date.find('option').length === 2 && date.val() === '', 'new dates restored');
+    check(cod().is(':visible') && payments.find('[value="カード"]').is(':checked'), 'valid payment after delivery');
+    method.html('<option value="0">サービス商品</option>');
+    await tick();
+    check(method.is(':hidden') && date.is(':hidden') && cod().is(':hidden') && $('#optional').is(':disabled'), 'service added later');
+    method.html('<option value="1" selected>店頭受け取り</option><option value="2">配送</option>');
+    await tick();
+    check(method.is(':visible') && date.is(':visible') && cod().is(':hidden') && $('#delivery_flag1').is(':checked'), 'service to pickup');
+    method.val('2').trigger('change');
+    await tick();
+    check($('#delivery_flag2').is(':checked') && cod().is(':visible'), 'return from service and pickup');
+    date.html('<option value="">指定しない</option><option value="">選択してください</option><optgroup label="候補"><option value="open">翌日</option></optgroup>');
+    method.val('1').trigger('change');
+    await tick();
+    check(date.val() === 'open', 'skip empty date placeholder');
+    method.val('2').trigger('change');
+    date.html('<optgroup label="指定"><option value="">指定しない</option></optgroup><optgroup label="候補"><option value="later">明後日</option></optgroup>');
+    method.val('1').trigger('change');
+    await tick();
+    method.val('2').trigger('change');
+    await tick();
+    check(date.find('optgroup:first option').length === 1 && date.val() === '', 'restore grouped dates');
+    const addressRows = $('#delivery_table').prev('table.customer_form').add('#delivery_table');
+    const replacement = addressRows.clone().show();
+    addressRows.first().before(replacement);
+    addressRows.remove();
+    method.val('1').trigger('change');
+    await tick();
+    check($('#delivery_table').is(':hidden') && $('#delivery_flag1').is(':checked'), 'replacement address on pickup');
+    method.val('2').trigger('change');
+    await tick();
+    check($('#delivery_table').is(':visible') && $('#delivery_flag2').is(':checked'), 'replacement address restored');
+    $('#result').text(failures.length ? failures.join(', ') : 'PASS');
+});
+</script>

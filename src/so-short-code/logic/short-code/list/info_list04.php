@@ -15,13 +15,7 @@ function sosc_info_list04($atts)
     // 件数
     $listCount = sosc_sanitize_list_count($atts['list']);
     // データを取得
-    $cat_posts = get_posts([
-        'category_name'  => $atts['slug'],  // カテゴリをスラッグで指定する場合
-        'posts_per_page' => $listCount,     // 表示件数
-		'has_password'   => false,
-        'orderby'        => 'date',         // 表示順の基準
-        'order'          => 'DESC'          // 昇順・降順
-    ]);
+    $cat_posts = sosc_get_info_posts( $atts['slug'], $listCount, true );
     // HTML作成
     $html = '';
     $html .= '<div class="sosc_info_list04 sosc-bs-scope ' . $addClass . '">';

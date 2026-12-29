@@ -300,8 +300,15 @@ PHP;
 	}
 
 	public static function encryption_password() {
-		$stored = (string) sosc_get_value( 'monthly_backup_password', '' );
-		if ( '' === $stored && 'aes256' !== (string) sosc_get_value( 'monthly_backup_encryption', 'none' ) ) {
+		// Read both fields from the same snapshot. Only an explicit opt-out or
+		// an unconfigured installation can proceed without a password.
+		$settings = sosc_get_values( array( 'monthly_backup_password', 'monthly_backup_encryption' ), true );
+		if ( is_wp_error( $settings ) ) {
+			return $settings;
+		}
+		$stored = (string) ( $settings['monthly_backup_password'] ?? '' );
+		$mode = array_key_exists( 'monthly_backup_encryption', $settings ) ? $settings['monthly_backup_encryption'] : 'none';
+		if ( '' === $stored && 'none' === $mode ) {
 			return '';
 		}
 		$error = new \WP_Error( 'backup_password_unreadable', __( '暗号化パスワードを読み取れません。バックアップを停止しました。「その他」でパスワードを再登録するか、暗号化を解除してください。', 'so-short-code' ) );
@@ -321,8 +328,13 @@ PHP;
 		return is_string( $password ) && '' !== $password ? $password : $error;
 	}
 
-	public static function has_encryption_password() {
-		return '' !== (string) sosc_get_value( 'monthly_backup_password', '' ) || 'aes256' === (string) sosc_get_value( 'monthly_backup_encryption', 'none' );
+	public static function has_encryption_password( $report_error = false ) {
+		$settings = sosc_get_values( array( 'monthly_backup_password', 'monthly_backup_encryption' ), true );
+		if ( is_wp_error( $settings ) ) {
+			return $report_error ? $settings : false;
+		}
+		return '' !== (string) ( $settings['monthly_backup_password'] ?? '' )
+			|| ( array_key_exists( 'monthly_backup_encryption', $settings ) && 'none' !== $settings['monthly_backup_encryption'] );
 	}
 
 	public static function set_encryption_password( $password ) {
