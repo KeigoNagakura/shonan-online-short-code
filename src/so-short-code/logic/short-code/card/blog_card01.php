@@ -1,7 +1,7 @@
 <?php
 if (!defined('ABSPATH')) exit;
 /*
- * お知らせ01
+ * ブログカード01
  */
 function sosc_blog_card01($atts)
 {
@@ -15,9 +15,9 @@ function sosc_blog_card01($atts)
         $addClass = sosc_sanitize_css_classes($atts['addClass']);
     }
     // リンク設定
-    $link = $atts['link'];
-    if (!isset($link)) {
-        $link = '';
+    $link = is_string($atts['link']) ? esc_url(trim($atts['link'])) : '';
+    if ('' === $link) {
+        return '';
     }
     // 投稿を取得
     $posts = get_posts([
@@ -33,7 +33,7 @@ function sosc_blog_card01($atts)
     } else {
         // 説明文
         $excerpoTxt = $post->post_excerpt;
-        if (empty($excerpoTxt)) {
+        if ('' === $excerpoTxt) {
             // HTMLタグ除去して、文字数制限（例：1000文字）
             $content = wp_strip_all_tags($post->post_content);
             $excerpoTxt = mb_substr($content, 0, 1000) . '…';
@@ -46,7 +46,7 @@ function sosc_blog_card01($atts)
         // HTML作成
         $html = '';
         $html .= '<div class="sosc_blog_card01 sosc-bs-scope ' . $addClass . '">';
-		$html .= '  <a href="' . esc_url($link) . '" class="text-decoration-none text-body opacity-hover6">';
+		$html .= '  <a href="' . $link . '" class="text-decoration-none text-body opacity-hover6">';
         $html .= '    <div class="img_frame16_9 rounded-4">';
 		$html .= '      <img src="' . esc_url($thumb_url) . '" alt="" class="frame_over frame_max_hover20">';
         $html .= '    </div>';

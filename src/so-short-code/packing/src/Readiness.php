@@ -8,6 +8,10 @@
 namespace ShonanOnline\ShortCode\Packing;
 
 final class Readiness {
+	public static function valid_shipping_amount( $amount ) {
+		return is_numeric( $amount ) && is_finite( (float) $amount ) && (float) $amount >= 0;
+	}
+
 	public static function check( $settings = null ) {
 		global $wpdb, $usces;
 		$settings = is_array( $settings ) ? $settings : Settings::all();
@@ -116,7 +120,7 @@ final class Readiness {
 			$missing_individual = array();
 			foreach ( $destinations as list( $country, $province ) ) {
 				$amount = $usces->options['shipping_charge'][ $individual_charge_index ][ $country ][ $province ] ?? null;
-				if ( ! is_numeric( $amount ) || (float) $amount < 0 ) {
+				if ( ! self::valid_shipping_amount( $amount ) ) {
 					$missing_individual[] = $country . ' / ' . $province;
 				}
 			}
@@ -143,7 +147,7 @@ final class Readiness {
 			if ( null !== $destination ) {
 				list( $country, $province ) = $destination;
 				$amount = $usces->options['shipping_charge'][ $charge_index ][ $country ][ $province ] ?? null;
-				if ( ! is_numeric( $amount ) || (float) $amount < 0 ) {
+				if ( ! self::valid_shipping_amount( $amount ) ) {
 					continue;
 				}
 			}
@@ -176,7 +180,7 @@ final class Readiness {
 				continue;
 			}
 			foreach ( $country_values as $amount ) {
-				if ( is_numeric( $amount ) && (float) $amount >= 0 ) {
+				if ( self::valid_shipping_amount( $amount ) ) {
 					return true;
 				}
 			}

@@ -15,7 +15,11 @@ function add_filter( $hook, $callback, $priority = 10, $accepted_args = 1 ) {
 }
 function apply_filters( $hook, $value ) { return $value; }
 function did_action( $hook ) { return 0; }
-function is_singular() { return false; }
+function is_singular() { return $GLOBALS['singular'] ?? false; }
+function get_queried_object_id() { return 12; }
+function get_permalink( $id ) { return '/page/' . $id; }
+function get_template() { return 'swell'; }
+function wp_get_nav_menu_items( $name ) { return $GLOBALS['menus'][ $name ] ?? false; }
 function is_page( $page_id ) { return $page_id === $GLOBALS['page_id']; }
 function sosc_welcart_is_available() { return $GLOBALS['welcart']; }
 function sosc_get_values( $keys ) { return array_intersect_key( $GLOBALS['settings'], array_flip( $keys ) ); }
@@ -77,3 +81,20 @@ if ( false === strpos( sosc_mark_welcart_payment_type( $row, 1, array( 'settleme
 	throw new RuntimeException( 'Welcart payment metadata was not marked correctly.' );
 }
 echo "Welcart payment type markup: 3 cases passed.\n";
+
+$singular = true;
+$settings = array_fill_keys( array( 'h1_is_check', 'contents_tm_is_check', 'contents_bm_is_check' ), '1' );
+$menus = array(
+	'none_contents_top_margin' => array( (object) array( 'url' => '/page/12' ) ),
+	'none_contents_bottom_margin' => array( (object) array( 'url' => '/page/13' ) ),
+);
+set_error_handler( static function ( $level, $message ) { throw new RuntimeException( $message ); } );
+try {
+	$classes = \ShonanOnline\ShortCode\FrontDisplay::body_classes( array( 'page' ) );
+	if ( array( 'page', 'none_contents_tm' ) !== $classes ) {
+		throw new RuntimeException( 'Missing or unrelated menus changed the page classes.' );
+	}
+} finally {
+	restore_error_handler();
+}
+echo "Display menus: missing, matching and unrelated menus passed.\n";

@@ -4,7 +4,7 @@
 - プログラムID: `wp-plugin`
 - 対象: `C:\osaruAi\project\wp-plugin`以下
 - 目的: 湘南オンラインプラグイン（so-short-code）のローカル開発
-- 最終更新日: 2026-09-30
+- 最終更新日: 2026-12-29
 - 台帳: [プロジェクトAgent・Skill一覧](doc/Agent・Skill一覧_20260930.md)
 
 ## 上位規則と範囲
@@ -33,5 +33,7 @@ Compose名はosaru-wp。構成・バージョン・コマンドは運用書を�
 開発DBのスナップショット、manifest、SQL、ユーザー情報、パスワードハッシュ、保存先トークンはGitへ含めない。PR作成時は対象変更だけを扱い、DBのexport・importを自動実行しない。マージ後にmainへ戻る場合もDBを自動復元しない。ローカルDBの保全・復元が明示された場合だけ対象と復旧方法を確認する。[wp-plugin-db-snapshot](.agents/skills/wp-plugin-db-snapshot/SKILL.md)の旧Git連動手順は廃止した。その他の依頼では、主目的から上位タスクルーターの必須Skillを選ぶ。
 
 アプリケーション変更は内容に応じて検証し、現在の共通起動ShellのVerifyを利用する。過去資料の合格記録を現環境での合格と扱わない。commit・push・PR・公開はそれぞれ依頼された範囲で行う。
+
+配布対象のプラグインファイルを変更するPRでは、PR作成前に [更新履歴](src/so-short-code/settings.php) を同じ差分で更新する。履歴の確認・記載と、PRの状態・配布バージョンの報告は [wp-plugin-pr-reporting](.agents/skills/wp-plugin-pr-reporting/SKILL.md) に従う。
 
 CSS、HTML、テンプレート、ショートコード出力、管理画面などデザインに影響する変更を修正した後は、[wp-pluginデザイン回帰Skill](.agents/skills/wp-plugin-visual-regression/SKILL.md)で[正規デザインキャプチャ](tests/visual-baseline/README.md)と実ブラウザ画像を比較する。差分があれば目視で原因を確認し、未解決の崩れを合格扱いにしない。基準画像の更新は意図したデザイン変更を確認して別版として保存し、既存版を上書きしない。

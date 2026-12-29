@@ -4,36 +4,42 @@ if (!defined('ABSPATH')) exit;
 if (!current_user_can('manage_options')) {
     wp_die('権限がありません');
 }
-$monthlyBackupEncryptionAvailable = \ShonanOnline\ShortCode\Backup\Manager::encryption_available();
 $settingsNoticeKey = 'sosc_settings_notice_' . get_current_user_id();
 $settingsNotice = get_transient($settingsNoticeKey);
 if (is_array($settingsNotice) && isset($settingsNotice['message'])) {
     delete_transient($settingsNoticeKey);
     echo '<div class="notice ' . (!empty($settingsNotice['error']) ? 'notice-error' : 'notice-success') . ' is-dismissible"><p>' . esc_html($settingsNotice['message']) . '</p></div>';
 }
-// データ読み込み===========================
-// h1タグ非表示
-$h1CheckVal = sosc_get_value('h1_is_check', '0');
-// コンテンツ上マージン非表示
-$contentsTMCheckVal = sosc_get_value('contents_tm_is_check', '0');
-// コンテンツ下マージン非表示
-$contentsBMCheckVal = sosc_get_value('contents_bm_is_check', '0');
-// フォント種類
-$fontSelectVal = sosc_get_value('font_change_select', 'default');
-// コンタクトフォーム変更
-$contactFormIsCheckVal = sosc_get_value('contact_form_is_check', '0');
+// 読取エラー時に初期値を保存してしまわないよう、フォームを表示する前に確認する。
+$settingKeys = ['h1_is_check', 'contents_tm_is_check', 'contents_bm_is_check', 'font_change_select', 'contact_form_is_check', 'monthly_backup_is_check'];
 if ($sosc_welcart_available) {
-    $welcartPickUpInStoreIsCheckVal = sosc_get_value('welcart_pick_up_in_store_is_check', '0');
-    $welcartServiceItemStoreIsCheckVal = sosc_get_value('welcart_service_item_store_is_check', '0');
-    $packingFeatureIsCheckVal = sosc_get_value('packing_feature_is_check', '0');
+    $settingKeys = array_merge($settingKeys, ['welcart_pick_up_in_store_is_check', 'welcart_service_item_store_is_check', 'packing_feature_is_check']);
+}
+$panelValues = sosc_get_values($settingKeys, true);
+$monthlyBackupPasswordIsSet = \ShonanOnline\ShortCode\Backup\Manager::has_encryption_password(true);
+foreach ([$panelValues, $monthlyBackupPasswordIsSet] as $readResult) {
+    if (is_wp_error($readResult)) {
+        echo '<div class="notice notice-error inline"><p>' . esc_html($readResult->get_error_message()) . '</p></div>';
+        return;
+    }
+}
+$monthlyBackupEncryptionAvailable = \ShonanOnline\ShortCode\Backup\Manager::encryption_available();
+$h1CheckVal = $panelValues['h1_is_check'] ?? '0';
+$contentsTMCheckVal = $panelValues['contents_tm_is_check'] ?? '0';
+$contentsBMCheckVal = $panelValues['contents_bm_is_check'] ?? '0';
+$fontSelectVal = $panelValues['font_change_select'] ?? 'default';
+$contactFormIsCheckVal = $panelValues['contact_form_is_check'] ?? '0';
+if ($sosc_welcart_available) {
+    $welcartPickUpInStoreIsCheckVal = $panelValues['welcart_pick_up_in_store_is_check'] ?? '0';
+    $welcartServiceItemStoreIsCheckVal = $panelValues['welcart_service_item_store_is_check'] ?? '0';
+    $packingFeatureIsCheckVal = $panelValues['packing_feature_is_check'] ?? '0';
     $storedDocumentStampId = (int) get_option('sosc_document_stamp_id', 0);
     $documentStampMissing = $storedDocumentStampId > 0 && !\ShonanOnline\ShortCode\Documents\Download::stamp_path($storedDocumentStampId);
     $documentStampId = $documentStampMissing ? 0 : $storedDocumentStampId;
     $documentStampUrl = $documentStampId ? wp_get_attachment_image_url($documentStampId, 'full') : false;
 }
 // 月次バックアップ機能
-$monthlyBackupIsCheckVal = sosc_get_value('monthly_backup_is_check', '0');
-$monthlyBackupPasswordIsSet = \ShonanOnline\ShortCode\Backup\Manager::has_encryption_password();
+$monthlyBackupIsCheckVal = $panelValues['monthly_backup_is_check'] ?? '0';
 ?>
 
 <div>
@@ -249,7 +255,7 @@ $monthlyBackupPasswordIsSet = \ShonanOnline\ShortCode\Backup\Manager::has_encryp
 							<div id='monthly_backup_password_wrap' class='mt-2' <?php echo '1' === $monthlyBackupIsCheckVal && $monthlyBackupEncryptionAvailable ? '' : 'hidden'; ?>>
 								<label for='monthly_backup_password' class='form-label'>暗号化パスワード</label>
 								<div class='sosc-password-field'>
-									<input type='password' name='monthly_backup_password' id='monthly_backup_password' class='form-control form-control-sm' minlength='12' maxlength='128' autocomplete='new-password' aria-describedby='monthly_backup_password_help'>
+									<input type='password' name='monthly_backup_password' id='monthly_backup_password' class='form-control form-control-sm' pattern='[^\x00-\x1F\x7F]{12,128}' autocomplete='new-password' aria-describedby='monthly_backup_password_help'>
 									<button type='button' id='monthly_backup_password_toggle' class='sosc-password-toggle' aria-controls='monthly_backup_password' aria-pressed='false' aria-label='パスワードを表示'>
 										<span class='dashicons dashicons-visibility' aria-hidden='true'></span>
 									</button>
@@ -352,6 +358,7 @@ document.addEventListener('DOMContentLoaded', function () {
 	const toggle = document.getElementById('monthly_backup_password_toggle');
 	const unavailable = document.getElementById('monthly_backup_encryption_unavailable');
 	const backupTab = document.getElementById('sosc-backup-tab-item');
+	const removePassword = document.querySelector('[name="monthly_backup_password_remove"]');
 	const encryptionAvailable = <?php echo $monthlyBackupEncryptionAvailable ? 'true' : 'false'; ?>;
 	if (!enabled || !wrap || !password || !toggle) {
 		return;
@@ -359,6 +366,10 @@ document.addEventListener('DOMContentLoaded', function () {
 	const updateVisibility = function () {
 		wrap.hidden = !enabled.checked || !encryptionAvailable;
 		password.disabled = !enabled.checked || !encryptionAvailable;
+		if (removePassword) {
+			removePassword.disabled = wrap.hidden;
+			if (wrap.hidden) removePassword.checked = false;
+		}
 		if (unavailable) {
 			unavailable.hidden = !enabled.checked || encryptionAvailable;
 		}

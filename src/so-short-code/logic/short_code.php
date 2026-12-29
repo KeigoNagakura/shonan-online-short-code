@@ -2,6 +2,28 @@
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
+/** Fetch news posts, including the valid slug "0" that WP_Query treats as empty. */
+function sosc_get_info_posts( $slug, $limit, $exclude_protected = false ) {
+	$args = array(
+		'posts_per_page' => $limit,
+		'orderby'        => 'date',
+		'order'          => 'DESC',
+	);
+	if ( '0' === trim( (string) $slug ) ) {
+		$category = get_category_by_slug( '0' );
+		if ( ! $category ) {
+			return array();
+		}
+		$args['cat'] = $category->term_id;
+	} else {
+		$args['category_name'] = $slug;
+	}
+	if ( $exclude_protected ) {
+		$args['has_password'] = false;
+	}
+	return get_posts( $args );
+}
+
 /**
  * お知らせ系
  */

@@ -47,9 +47,12 @@ document.addEventListener('DOMContentLoaded', () => {
                     input.style.position = 'fixed';
                     input.style.opacity = '0';
                     document.body.appendChild(input);
-                    input.select();
-                    if (!document.execCommand('copy')) throw new Error('copy failed');
-                    input.remove();
+                    try {
+                        input.select();
+                        if (!document.execCommand('copy')) throw new Error('copy failed');
+                    } finally {
+                        input.remove();
+                    }
                 }
                 button.textContent = 'コピーしました';
             } catch (error) {

@@ -366,14 +366,30 @@ final class Admin {
 		if ( ! $exists ) {
 			return new \WP_Error( 'invalid_resolution', '保持する設定値が見つかりません。' );
 		}
-		$wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE param_name=%s AND id<>%d", $name, $id ) );
+		$removed = $wpdb->query( $wpdb->prepare(
+			"DELETE stale FROM {$table} AS stale
+			 JOIN {$table} AS kept ON kept.param_name = stale.param_name AND kept.id = %d
+			 WHERE stale.param_name = %s AND stale.id <> kept.id",
+			$id, $name
+		) );
+		if ( false === $removed || (string) $id !== (string) $wpdb->get_var( $wpdb->prepare(
+			"SELECT MIN(id) FROM {$table} WHERE param_name=%s HAVING COUNT(*) = 1", $name
+		) ) ) {
+			return new \WP_Error( 'resolution_failed', '重複設定を解決できませんでした。再読み込みして設定値を確認してください。' );
+		}
 		$blocked = array_values( array_diff( $blocked, array( $name ) ) );
 		if ( $blocked ) {
 			update_option( 'sosc_settings_migration_blocked', $blocked, false );
+			if ( $blocked !== get_option( 'sosc_settings_migration_blocked' ) ) {
+				return new \WP_Error( 'resolution_status_failed', '重複設定の解決状況を保存できませんでした。' );
+			}
 		} else {
 			delete_option( 'sosc_settings_migration_blocked' );
 			delete_option( 'sosc_settings_unique_migration_version' );
 			sosc_migrate_settings_uniqueness();
+			if ( '1' !== get_option( 'sosc_settings_unique_migration_version', '' ) ) {
+				return new \WP_Error( 'migration_incomplete', '設定テーブルの移行が完了していません。移行状況を確認してください。' );
+			}
 		}
 		return true;
 	}

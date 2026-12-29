@@ -57,15 +57,17 @@ function sosc_migrate_settings_uniqueness() {
          HAVING COUNT(*) > 1",
 		ARRAY_A
 	);
+	if ( $wpdb->last_error || ! is_array( $duplicates ) ) {
+		update_option( 'sosc_settings_migration_blocked', 'duplicate_scan_failed', false );
+		return;
+	}
 	if ( ! empty( $duplicates ) ) {
 		$backup = $table . '_backup_' . gmdate( 'YmdHis' );
-		$wpdb->query( "CREATE TABLE {$backup} LIKE {$table}" );
-		if ( $wpdb->last_error ) {
+		if ( false === $wpdb->query( "CREATE TABLE {$backup} LIKE {$table}" ) || $wpdb->last_error ) {
 			update_option( 'sosc_settings_migration_blocked', 'backup_failed', false );
 			return;
 		}
-		$wpdb->query( "INSERT INTO {$backup} SELECT * FROM {$table}" );
-		if ( $wpdb->last_error ) {
+		if ( ! $wpdb->query( "INSERT INTO {$backup} SELECT * FROM {$table}" ) || $wpdb->last_error ) {
 			update_option( 'sosc_settings_migration_blocked', 'backup_failed', false );
 			return;
 		}
@@ -77,7 +79,23 @@ function sosc_migrate_settings_uniqueness() {
 				continue;
 			}
 			$max_id = $wpdb->get_var( $wpdb->prepare( "SELECT MAX(id) FROM {$table} WHERE param_name = %s", $duplicate['param_name'] ) );
-			$wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE param_name = %s AND id <> %d", $duplicate['param_name'], $max_id ) );
+			// A failed MAX lookup must never become id <> 0. Recheck the kept row
+			// and byte-for-byte equality in the DELETE itself, including NULLs.
+			if ( ! $max_id || $wpdb->last_error || ! ctype_digit( (string) $max_id ) ) {
+				update_option( 'sosc_settings_migration_blocked', 'duplicate_lookup_failed', false );
+				return;
+			}
+			$removed = $wpdb->query( $wpdb->prepare(
+				"DELETE stale FROM {$table} AS stale
+				 JOIN {$table} AS kept ON kept.param_name = stale.param_name AND kept.id = CAST(%s AS UNSIGNED)
+				 WHERE stale.param_name = %s AND stale.id < kept.id
+				 AND CAST(stale.param_value AS BINARY) <=> CAST(kept.param_value AS BINARY)",
+				$max_id, $duplicate['param_name']
+			) );
+			if ( $removed !== (int) $duplicate['row_count'] - 1 ) {
+				update_option( 'sosc_settings_migration_blocked', 'duplicate_cleanup_failed', false );
+				return;
+			}
 		}
 		if ( ! empty( $conflicts ) ) {
 			update_option( 'sosc_settings_migration_blocked', $conflicts, false );
@@ -93,9 +111,12 @@ function sosc_migrate_settings_uniqueness() {
          AND index_name = 'param_name_unique'
          AND non_unique = 0"
 	);
+	if ( null === $has_unique || $wpdb->last_error ) {
+		update_option( 'sosc_settings_migration_blocked', 'index_lookup_failed', false );
+		return;
+	}
 	if ( ! $has_unique ) {
-		$wpdb->query( "ALTER TABLE {$table} ADD UNIQUE KEY param_name_unique (param_name)" );
-		if ( $wpdb->last_error ) {
+		if ( false === $wpdb->query( "ALTER TABLE {$table} ADD UNIQUE KEY param_name_unique (param_name)" ) || $wpdb->last_error ) {
 			update_option( 'sosc_settings_migration_blocked', 'unique_index_failed', false );
 			return;
 		}

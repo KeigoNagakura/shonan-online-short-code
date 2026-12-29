@@ -27,10 +27,13 @@ if ( 'engine_error' === $case ) {
 }
 
 $path = $args[1] ?? '';
-$tax_cases = array( 'tax_snapshot', 'tax_snapshot_missing', 'tax_snapshot_conflict' );
+$free_reduced_cases = array( 'tax_snapshot_free', 'tax_snapshot_free_missing_rate', 'tax_snapshot_free_no_store_rate' );
+$saved_tax_cases = array( 'tax_saved_amounts', 'tax_saved_amounts_conflict' );
+$saved_subtotal_cases = array_merge( array( 'tax_saved_subtotals', 'tax_saved_subtotals_conflict', 'tax_saved_inclusive_conflict', 'tax_saved_subtotal_malformed', 'tax_saved_discount_malformed' ), $saved_tax_cases );
+$tax_cases = array_merge( array( 'tax_snapshot', 'tax_snapshot_missing', 'tax_snapshot_conflict', 'tax_snapshot_reduced_fractional' ), $free_reduced_cases, $saved_subtotal_cases );
 $delivery_cases = array( 'delivery', 'delivery_separate', 'delivery_international', 'delivery_address_only', 'delivery_custom_recipient', 'delivery_literal_recipient', 'delivery_shipping_date', 'delivery_no_shipping_date', 'delivery_invalid_shipping_date' );
 $stamp_cases = array( 'stamp_wide', 'stamp_exif', 'stamp_alpha' );
-if ( ! in_array( $case, array_merge( $tax_cases, $delivery_cases, $stamp_cases, array( 'estimate', 'receipt', 'long', 'blank_lines', 'nested', 'literal_options', 'inclusive', 'many', 'adjusted_tax', 'legacy_condition', 'legacy_rate', 'legacy_rounding', 'legacy_target', 'partial_details', 'stamp_corrupt' ) ), true )
+if ( ! in_array( $case, array_merge( $tax_cases, $delivery_cases, $stamp_cases, array( 'estimate', 'receipt', 'long', 'blank_lines', 'nested', 'literal_options', 'literal_sku', 'inclusive', 'column_limits', 'large_column_values', 'long_order_number', 'many', 'many_long_order_number', 'summary_page_break', 'literal_order_number', 'adjusted_tax', 'legacy_condition', 'legacy_rate', 'legacy_rate_fractional', 'legacy_rate_negative', 'legacy_rounding', 'legacy_target', 'partial_details', 'stamp_corrupt' ) ), true )
 	|| ! $path || '.pdf' !== substr( $path, -4 ) || file_exists( $path ) ) {
 	throw new RuntimeException( 'Expected a supported case and an unused PDF output path.' );
 }
@@ -39,6 +42,13 @@ $usces->options['system']['pdf_delivery'] = 'delivery_separate' === $case ? 0 : 
 $usces->options['system']['addressform'] = 'delivery_international' === $case ? 'US' : 'JP';
 $usces->options['address1'] = '販売者専用住所';
 $usces->options['tel_number'] = '0466-00-3333';
+$order_number = '00000000';
+if ( in_array( $case, array( 'long_order_number', 'many_long_order_number' ), true ) ) {
+	$order_number = str_repeat( 'AB12345678', 10 );
+	add_filter( 'pre_option_blogname', static function () { return '印字重複検証サイト名'; } );
+} elseif ( 'literal_order_number' === $case ) {
+	$order_number = 'WEB&amp;001';
+}
 $data = (object) array(
 	'customer'  => array( 'name1' => 'テスト購入者', 'address1' => '購入者専用住所', 'tel' => '0466-00-1111' ),
 	'deliveri'  => array( 'name1' => '', 'name2' => 'テスト受取人', 'zipcode' => '251-0052', 'address1' => '配送先専用住所', 'tel' => '0466-00-2222' ),
@@ -111,16 +121,32 @@ if ( 'stamp_corrupt' === $case ) {
 		'割引メモ' => serialize( array( '10%25', 'C++' ) ),
 		'文字メモ' => '&lt;TEST&gt; &amp; Co.',
 	);
+} elseif ( 'literal_sku' === $case ) {
+	$data->cart[1] = array_replace( $data->cart[0], array( 'sku_code' => 'SKU&001', 'item_name' => '照合用商品 A&B', 'sku_name' => '仕様 X&Y' ) );
+	$data->cart[0]['sku_code'] = 'SKU&amp;001';
+	$data->cart[0]['item_name'] = '検証用標準明細 A&amp;B';
+	$data->cart[0]['sku_name'] = '仕様 X&amp;Y';
+	$data->order['item_total_price'] = 2200;
+	$data->order['total_full_price'] = 2200;
 } elseif ( 'blank_lines' === $case ) {
 	$data->cart[0]['options'] = array( '商品メッセージ' => "一行目\r\n二行目\n三行目" );
-} elseif ( 'many' === $case ) {
+} elseif ( in_array( $case, array( 'column_limits', 'large_column_values' ), true ) ) {
+	$large_values = 'large_column_values' === $case;
+	$data->cart[1] = array_replace( $data->cart[0], array(
+		'item_name' => '金額桁数検証', 'sku_code' => 'TEST-102', 'price' => 41841, 'quantity' => $large_values ? 240 : 239,
+	) );
+	$data->cart[0]['price'] = $large_values ? 1000000 : 999999;
+	$data->order['item_total_price'] = $data->cart[0]['price'] + $data->cart[1]['price'] * $data->cart[1]['quantity'];
+	$data->order['total_full_price'] = $data->order['item_total_price'];
+} elseif ( in_array( $case, array( 'many', 'many_long_order_number', 'summary_page_break', 'literal_order_number' ), true ) ) {
 	$base = $data->cart[0];
 	$data->cart = array();
-	for ( $line = 1; $line <= 81; ++$line ) {
+	$line_count = in_array( $case, array( 'summary_page_break', 'literal_order_number' ), true ) ? 11 : 81;
+	for ( $line = 1; $line <= $line_count; ++$line ) {
 		$data->cart[] = array_replace( $base, array( 'item_name' => sprintf( '検証明細%03d', $line ) ) );
 	}
-	$data->order['item_total_price'] = 89100;
-	$data->order['total_full_price'] = 89100;
+	$data->order['item_total_price'] = $base['price'] * $line_count;
+	$data->order['total_full_price'] = $data->order['item_total_price'];
 } elseif ( 'adjusted_tax' === $case ) {
 	$data->condition['tax_mode'] = 'exclude';
 	$data->cart[0]['price'] = 1000;
@@ -131,6 +157,10 @@ if ( 'stamp_corrupt' === $case ) {
 	unset( $data->condition['display_mode'] );
 } elseif ( 'legacy_rate' === $case ) {
 	unset( $data->condition['tax_rate'] );
+} elseif ( 'legacy_rate_fractional' === $case ) {
+	$data->condition['tax_rate'] = '10.5';
+} elseif ( 'legacy_rate_negative' === $case ) {
+	$data->condition['tax_rate'] = -100;
 } elseif ( 'legacy_rounding' === $case ) {
 	unset( $data->condition['tax_method'] );
 	$usces->options['tax_method'] = 'bring';
@@ -160,9 +190,28 @@ if ( 'stamp_corrupt' === $case ) {
 	$data->order['delidue_date'] = '2026-02-30';
 } elseif ( in_array( $case, $tax_cases, true ) ) {
 	$data->condition['applicable_taxrate'] = 'reduced';
-	$data->cart[0]['price'] = 1080;
-	$data->order['item_total_price'] = 1080;
-	$data->order['total_full_price'] = 1080;
+	if ( 'tax_snapshot_reduced_fractional' === $case ) {
+		$data->condition['tax_rate_reduced'] = '8.5';
+	}
+	$price = in_array( $case, $free_reduced_cases, true ) ? 0 : 1080;
+	$data->cart[0]['price'] = $price;
+	$data->order['item_total_price'] = $price;
+	$data->order['total_full_price'] = $price;
+	if ( in_array( $case, $saved_subtotal_cases, true ) ) {
+		$data->order['shipping_charge'] = 550;
+		$data->order['total_full_price'] += 550;
+	}
+	if ( in_array( $case, $saved_tax_cases, true ) ) {
+		$data->condition['tax_mode'] = 'exclude';
+		$data->order['tax'] = 141;
+		$data->order['total_full_price'] += $data->order['tax'];
+	}
+	if ( 'tax_snapshot_free_missing_rate' === $case ) {
+		unset( $data->condition['tax_rate_reduced'] );
+		$usces->options['tax_rate_reduced'] = 7;
+	} elseif ( 'tax_snapshot_free_no_store_rate' === $case ) {
+		unset( $data->condition['tax_rate_reduced'], $usces->options['tax_rate_reduced'] );
+	}
 }
 $case_types = array( 'estimate' => 'mitumori', 'receipt' => 'receipt' );
 $type = in_array( $case, $delivery_cases, true ) ? 'nohin' : ( $case_types[ $case ] ?? 'bill' );
@@ -238,11 +287,45 @@ try {
 			throw new RuntimeException( 'Welcart could not read the current SKU fixture.' );
 		}
 		$saved_rate = 'tax_snapshot_conflict' === $case ? '5' : '8';
+		if ( 'tax_snapshot_reduced_fractional' === $case ) {
+			$saved_rate = '8.5';
+		}
+		if ( in_array( $case, $free_reduced_cases, true ) ) {
+			$saved_rate = '';
+		}
 		if ( 'tax_snapshot_missing' !== $case && 1 !== $wpdb->insert( $table, array( 'cart_id' => $cart_id, 'meta_type' => 'taxrate', 'meta_key' => 'reduced', 'meta_value' => $saved_rate ) ) ) {
 			throw new RuntimeException( 'Could not create saved tax category.' );
 		}
 		$data->cart[0]['cart_id'] = $cart_id;
 		$data->cart[0]['post_id'] = $cart_id;
+		if ( in_array( $case, $saved_subtotal_cases, true ) ) {
+			$order_meta = $wpdb->prefix . 'usces_order_meta';
+			$order_table = $wpdb->prefix . 'usces_order';
+			if ( $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM {$order_table} WHERE ID=%d LIMIT 1", $cart_id ) )
+				|| $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM {$order_meta} WHERE order_id=%d LIMIT 1", $cart_id ) ) ) {
+				throw new RuntimeException( 'Could not isolate saved order subtotal fixture.' );
+			}
+			$data->order['ID'] = $cart_id;
+			$standard_subtotal = 'tax_saved_subtotals_conflict' === $case ? 650 : 550;
+			$metadata = array(
+				'subtotal_standard' => 'tax_saved_subtotal_malformed' === $case ? '550円' : $standard_subtotal,
+				'subtotal_reduced'  => 1630 - $standard_subtotal,
+				'discount_standard' => 0,
+				'discount_reduced'  => 'tax_saved_discount_malformed' === $case ? '不明' : 0,
+			);
+			if ( in_array( $case, $saved_tax_cases, true ) ) {
+				$metadata['tax_standard'] = 'tax_saved_amounts_conflict' === $case ? 0 : 55;
+				$metadata['tax_reduced'] = $data->order['tax'] - $metadata['tax_standard'];
+			} else {
+				$metadata['tax_standard'] = 'tax_saved_inclusive_conflict' === $case ? 55 : 0;
+				$metadata['tax_reduced'] = 'tax_saved_inclusive_conflict' === $case ? 86 : 0;
+			}
+			foreach ( $metadata as $key => $value ) {
+				if ( 1 !== $wpdb->insert( $order_meta, array( 'order_id' => $cart_id, 'meta_key' => $key, 'meta_value' => $value ) ) ) {
+					throw new RuntimeException( 'Could not create saved order subtotal fixture.' );
+				}
+			}
+		}
 	}
 	$company = 'delivery_custom_recipient' === $case ? '指定会社' : '';
 	$name = 'delivery_custom_recipient' === $case ? '指定名' : '';
@@ -250,7 +333,7 @@ try {
 		$company = 'A &amp; B';
 		$name = 'TEST &lt;X&gt;';
 	}
-	$pdf = ShonanOnline\ShortCode\Documents\PdfTemplate::render( $data, $type, $company, $name, $stamp, '00000000' );
+	$pdf = ShonanOnline\ShortCode\Documents\PdfTemplate::render( $data, $type, $company, $name, $stamp, $order_number );
 	if ( $stamp && ( ! is_file( $stamp ) || hash_file( 'sha256', $stamp ) !== $stamp_hash ) ) {
 		throw new RuntimeException( 'Rendering changed or removed the source stamp.' );
 	}

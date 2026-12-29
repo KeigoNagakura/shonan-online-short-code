@@ -40,7 +40,7 @@ final class FrontDisplay {
 		if ( preg_match_all( '/' . get_shortcode_regex( array( 'sosc_target_content' ) ) . '/s', $content, $matches, PREG_SET_ORDER ) ) {
 			foreach ( $matches as $match ) {
 				$atts = shortcode_parse_atts( $match[3] );
-				if ( '[' !== $match[1] && ! empty( $atts['slug'] ) ) {
+				if ( '[' !== $match[1] && is_string( $atts['slug'] ?? null ) && '' !== sanitize_title( $atts['slug'] ) ) {
 					$posts = get_posts(
 						array(
 							'post_type'      => 'lp',
@@ -104,7 +104,11 @@ final class FrontDisplay {
 			if ( '1' !== (string) sosc_get_value( $setting, '0' ) ) {
 				continue;
 			}
-			foreach ( (array) wp_get_nav_menu_items( $menu[0] ) as $item ) {
+			$items = wp_get_nav_menu_items( $menu[0] );
+			if ( ! is_array( $items ) ) {
+				continue;
+			}
+			foreach ( $items as $item ) {
 				if ( $url === $item->url ) {
 					$classes[] = $menu[1];
 					break;

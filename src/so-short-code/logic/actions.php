@@ -70,7 +70,7 @@ function sosc_enqueue_admin_last_assets($hook) {
         wp_enqueue_media();
     }
     sosc_enqueue_last_assets();
-    wp_enqueue_script('sosc-admin-tabs', SOSC_JS_PATH . 'admin-tabs.js', [], SOSC_CSS_JS_TIME, true);
+    wp_enqueue_script('sosc-admin-tabs', SOSC_JS_PATH . 'admin-tabs.js', [], SOSC_CSS_JS_TIME . '.1', true);
 }
 add_action('admin_enqueue_scripts', 'sosc_enqueue_admin_last_assets', 10);
 
@@ -91,6 +91,21 @@ function sosc_handle_save_settings() {
         if ($stamp_id < 0 || ($stamp_id && !\ShonanOnline\ShortCode\Documents\Download::stamp_path($stamp_id))) {
             sosc_redirect_settings_notice('帳票用ハンコには2MB以下・縦横1～2000pxのPNGまたはJPEG画像を選択してください。', true);
         }
+    }
+
+    $backup_enabled = isset($_POST['monthly_backup_is_check']);
+    $password = $backup_enabled ? wp_unslash($_POST['monthly_backup_password'] ?? '') : '';
+    $remove_password = $backup_enabled && isset($_POST['monthly_backup_password_remove']);
+    if ($remove_password && ('' !== $password || '1' !== $_POST['monthly_backup_password_remove'])) {
+        sosc_redirect_settings_notice('暗号化パスワードの変更と解除は別々に行ってください。', true);
+    }
+    if ('' !== $password) {
+        if (!is_string($password) || !preg_match('/\A[^\x00-\x1F\x7F]{12,128}\z/u', $password)) {
+            sosc_redirect_settings_notice('バックアップ暗号化パスワードは、制御文字を含まない12文字以上128文字以下で入力してください。', true);
+        }
+    }
+    if (('' !== $password || $remove_password) && !\ShonanOnline\ShortCode\Backup\Manager::encryption_available()) {
+        sosc_redirect_settings_notice('暗号化ZIPを利用できないため、設定を保存できませんでした。', true);
     }
 
     global $wpdb;
@@ -115,22 +130,19 @@ function sosc_handle_save_settings() {
         $results[] = $saved ? true : new WP_Error('document_stamp_save_failed', '帳票用ハンコの設定を保存できませんでした。');
     }
 
-    $backup_enabled = isset($_POST['monthly_backup_is_check']);
-    $password = $backup_enabled && \ShonanOnline\ShortCode\Backup\Manager::encryption_available() && isset($_POST['monthly_backup_password']) && is_string($_POST['monthly_backup_password'])
-        ? wp_unslash($_POST['monthly_backup_password'])
-        : '';
-    $remove_password = isset($_POST['monthly_backup_password_remove']);
     if ($remove_password) {
         $results[] = \ShonanOnline\ShortCode\Backup\Manager::clear_encryption_password();
     } elseif ('' !== $password) {
-        $length = strlen($password);
-        if ($length < 12 || $length > 128 || preg_match('/[\\x00-\\x1F\\x7F]/', $password)) {
-            $results[] = new WP_Error('invalid_backup_password', 'バックアップ暗号化パスワードは、制御文字を含まない12文字以上128文字以下で入力してください。');
-        } else {
-            $results[] = \ShonanOnline\ShortCode\Backup\Manager::set_encryption_password($password);
+        $results[] = \ShonanOnline\ShortCode\Backup\Manager::set_encryption_password($password);
+    } else {
+        $required = \ShonanOnline\ShortCode\Backup\Manager::has_encryption_password(true);
+        if (is_wp_error($required)) {
+            $results[] = $required;
+        } elseif ($required) {
+            // Restored backups omit the password but retain the encryption requirement.
+            $results[] = sosc_set_value('monthly_backup_encryption', 'aes256');
         }
     }
-    $results[] = sosc_set_value('monthly_backup_encryption', $remove_password ? 'none' : (\ShonanOnline\ShortCode\Backup\Manager::has_encryption_password() || '' !== $password ? 'aes256' : 'none'));
 
     if ($welcart_available) {
         $packing_enabled = isset($_POST['packing_feature_is_check']) ? '1' : '0';
@@ -249,11 +261,11 @@ function sosc_function_assets() {
     if ($welcartPickUpInStore == '1') {
         $pickup_asset_version = SOSC_CSS_JS_TIME . '.3';
         wp_enqueue_style('sosc-wc-pick-up-in-store-css', SOSC_CSS_PATH . 'wc_pick_up_in_store.css', [], $pickup_asset_version, 'all');
-        wp_enqueue_script('sosc-wc-pick-up-in-store-js', SOSC_JS_PATH . 'short-code/wc_pick_up_in_store.js', ['jquery'], SOSC_CSS_JS_TIME . '.7', true);
+        wp_enqueue_script('sosc-wc-pick-up-in-store-js', SOSC_JS_PATH . 'short-code/wc_pick_up_in_store.js', ['jquery'], SOSC_CSS_JS_TIME . '.10', true);
     }
     // WelCartサービス商品機能状況取得
     if ($welcartServiceItemStore == '1') {
-        wp_enqueue_script('sosc-wc-service-item-store-js', SOSC_JS_PATH . 'short-code/wc_service_item_store.js', ['jquery'], SOSC_CSS_JS_TIME . '.4', true);
+        wp_enqueue_script('sosc-wc-service-item-store-js', SOSC_JS_PATH . 'short-code/wc_service_item_store.js', ['jquery'], SOSC_CSS_JS_TIME . '.7', true);
     }
 }
 add_action('wp_enqueue_scripts', 'sosc_function_assets', 10);
