@@ -110,11 +110,14 @@ final class Readiness {
 		if ( $unpackable ) {
 			$errors->add( 'sku_box_missing', sprintf( '収納可能な有効外箱がない公開中SKUが%d件あります。', $unpackable ), array_values( array_unique( $unpackable_posts ) ) );
 		}
-		$individual_charge_index = empty( $settings['individual_shipping_id'] ) ? false : $usces->get_shipping_charge_index( $settings['individual_shipping_id'] );
+		$delivery_id = Settings::welcart_id( $settings['individual_delivery_id'] ?? null );
+		$shipping_id = Settings::welcart_id( $settings['individual_shipping_id'] ?? null );
+		$individual_method_index = false === $delivery_id ? false : $usces->get_delivery_method_index( $delivery_id );
+		$individual_charge_index = false === $shipping_id ? false : $usces->get_shipping_charge_index( $shipping_id );
 		if ( $missing_regions ) {
 			$errors->add( 'sku_region_shipping_missing', '収納できる箱に送料設定がない配送先: ' . implode( '、', array_keys( $missing_regions ) ), array_keys( $missing_region_posts ) );
 		}
-		if ( empty( $settings['individual_delivery_id'] ) || false === $individual_charge_index || false === $usces->get_delivery_method_index( $settings['individual_delivery_id'] ) || ! self::has_shipping_destination( $usces->options['shipping_charge'][ $individual_charge_index ] ?? array() ) ) {
+		if ( false === $individual_method_index || $individual_method_index < 0 || false === $individual_charge_index || $individual_charge_index < 0 || ! self::has_shipping_destination( $usces->options['shipping_charge'][ $individual_charge_index ] ?? array() ) ) {
 			$errors->add( 'individual_delivery_missing', '個別対応配送用の配送方法と送料を選択してください。' );
 		} else {
 			$missing_individual = array();

@@ -336,8 +336,8 @@ final class Calculator {
 	}
 
 	private function individual( $reason, $cart, $entry, $weight ) {
-		$id = absint( Settings::get( 'individual_shipping_id' ) );
-		if ( ! $id ) {
+		$id = Settings::welcart_id( Settings::get( 'individual_shipping_id' ) );
+		if ( false === $id ) {
 			return new \WP_Error( 'individual_shipping_missing', '現在、このご注文の配送方法を確定できません。店舗へお問い合わせください。' );
 		}
 		$pref    = isset( $entry['delivery']['pref'] ) ? $entry['delivery']['pref'] : ( isset( $entry['customer']['pref'] ) ? $entry['customer']['pref'] : '' );

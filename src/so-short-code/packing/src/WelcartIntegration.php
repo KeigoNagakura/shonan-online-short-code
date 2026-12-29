@@ -233,8 +233,8 @@ final class WelcartIntegration {
 			$result['free_shipping'] = true;
 		}
 		if ( 'individual' === $result['status'] && isset( $GLOBALS['usces']->cart ) ) {
-			$individual_delivery_id = absint( Settings::get( 'individual_delivery_id' ) );
-			if ( $individual_delivery_id ) {
+			$individual_delivery_id = Settings::welcart_id( Settings::get( 'individual_delivery_id' ) );
+			if ( false !== $individual_delivery_id ) {
 				$GLOBALS['usces']->cart->set_order_entry( array( 'delivery_method' => $individual_delivery_id ) );
 			}
 		}

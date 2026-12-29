@@ -29,6 +29,28 @@ $item = new WP_Post( (object) array( 'ID' => $id, 'post_type' => 'post', 'post_m
 wp_cache_add( $id, $item, 'posts' );
 try {
 	$wpdb->prefix = $prefix;
+	$features = array( 'use_weight' => '重量', 'use_cool' => 'クール便必須', 'use_keep_flat' => '天地固定', 'use_margin' => 'マージン' );
+	for ( $mask = 0; $mask < 16; ++$mask ) {
+		$bit = 1;
+		foreach ( $features as $key => $label ) {
+			sosc_set_value( Settings::key( $key ), $mask & $bit ? '1' : '0' );
+			$bit <<= 1;
+		}
+		ob_start();
+		Admin::product_box( $item );
+		$view = ob_get_clean();
+		$bit = 1;
+		foreach ( $features as $label ) {
+			if ( (bool) ( $mask & $bit ) !== str_contains( $view, $label ) ) {
+				throw new RuntimeException( "Visibility mismatch for $label at mask $mask" );
+			}
+			$bit <<= 1;
+		}
+		$columns = 4 + ( $mask & 1 ? 1 : 0 ) + ( $mask & 8 ? 2 : 0 );
+		if ( $columns !== substr_count( $view, '<th ' ) || $columns !== substr_count( $view, '<td>' ) ) {
+			throw new RuntimeException( "Column mismatch at mask $mask" );
+		}
+	}
 	$_POST = array(
 		'sosc_packing_product_nonce' => wp_create_nonce( 'sosc_packing_product_' . $id ),
 		'sosc_packing_cool' => '1',
@@ -64,6 +86,30 @@ try {
 	if ( preg_match( '/<input[^>]*id="sosc-packing-sku-7-margin"[^>]*disabled/', $html ) ) {
 		throw new RuntimeException( 'Required margin was disabled.' );
 	}
+	sosc_set_value( Settings::key( 'use_margin' ), '0' );
+	ob_start();
+	Admin::product_box( $item );
+	$hidden = ob_get_clean();
+	if ( str_contains( $hidden, 'マージン' ) || str_contains( $hidden, 'margin' )
+		|| ! str_contains( $hidden, '重量(g)' ) || ! str_contains( $hidden, 'sosc_packing_skus[7][width]' ) ) {
+		throw new RuntimeException( 'Unexpected columns with global margin off.' );
+	}
+	// A page opened before the global switch changed must not overwrite stored margins.
+	$_POST['sosc_packing_skus'][7]['margin'] = '99';
+	Admin::save_product_box( $id, $item );
+	unset( $_POST['sosc_packing_skus'][7]['margin_required'], $_POST['sosc_packing_skus'][7]['margin'] );
+	$_POST['sosc_packing_skus'][7]['width'] = '9999';
+	Admin::save_product_box( $id, $item );
+	sosc_set_value( Settings::key( 'use_margin' ), '1' );
+	ob_start();
+	Admin::product_box( $item );
+	$restored = ob_get_clean();
+	if ( ! str_contains( $restored, 'name="sosc_packing_skus[7][margin]" value="8"' )
+		|| ! str_contains( $restored, 'name="sosc_packing_skus[7][width]" value="9999"' )
+		|| ! preg_match( '/<input[^>]*name="sosc_packing_skus\[7\]\[margin_required\]"[^>]*checked/', $restored )
+		|| 5 !== Settings::revision() ) {
+		throw new RuntimeException( 'Hidden margin or updated dimension was lost.' );
+	}
 	// Disabled number fields and unchecked checkboxes are omitted by browsers.
 	unset( $_POST['sosc_packing_skus'][7]['margin_required'], $_POST['sosc_packing_skus'][7]['margin'] );
 	Admin::save_product_box( $id, $item );
@@ -71,8 +117,25 @@ try {
 	Admin::product_box( $item );
 	$html = ob_get_clean();
 	if ( ! preg_match( '/<input[^>]*id="sosc-packing-sku-7-margin"[^>]*value="0"[^>]*disabled/', $html )
-		|| '0' !== $wpdb->get_var( "SELECT margin_required FROM {$prefix}sosc_packing_skus" ) || 5 !== Settings::revision() ) {
+		|| '0' !== $wpdb->get_var( "SELECT margin_required FROM {$prefix}sosc_packing_skus" ) || 6 !== Settings::revision() ) {
 		throw new RuntimeException( 'Disabling margin failed.' );
+	}
+	$_POST['sosc_packing_flat'] = '1';
+	Admin::save_product_box( $id, $item );
+	foreach ( $features as $key => $label ) {
+		sosc_set_value( Settings::key( $key ), '0' );
+	}
+	unset( $_POST['sosc_packing_flat'], $_POST['sosc_packing_cool'] );
+	$_POST['sosc_packing_skus'][7]['width'] = '135';
+	Admin::save_product_box( $id, $item );
+	foreach ( $features as $key => $label ) {
+		sosc_set_value( Settings::key( $key ), '1' );
+	}
+	ob_start();
+	Admin::product_box( $item );
+	$visible = ob_get_clean();
+	if ( 2 !== substr_count( $visible, 'checked=' ) || ! str_contains( $visible, '[width]" value="135"' ) || ! str_contains( $visible, '<td>100</td>' ) ) {
+		throw new RuntimeException( 'Hidden product settings were lost.' );
 	}
 	echo "Packing product save and redisplay: passed\n";
 } finally {
