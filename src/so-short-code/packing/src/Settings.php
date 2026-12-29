@@ -148,6 +148,18 @@ final class Settings {
 		return $values;
 	}
 
+	/** Welcart IDs start at zero. Return false for an empty or malformed selection. */
+	public static function welcart_id( $value ) {
+		if ( ! is_string( $value ) && ! is_int( $value ) ) {
+			return false;
+		}
+		$text = (string) $value;
+		if ( ! preg_match( '/^(?:0|[1-9][0-9]*)$/D', $text ) || (string) (int) $text !== $text ) {
+			return false;
+		}
+		return (int) $text;
+	}
+
 	public static function validate( $input ) {
 		$clean  = array();
 		$errors = new \WP_Error();
@@ -173,14 +185,13 @@ final class Settings {
 					}
 					break;
 				case 'id':
-					$text = (string) $value;
-					$maximum = (string) PHP_INT_MAX;
-					if ( '' === $text ) {
+					if ( '' === $value ) {
 						$clean[ $name ] = '';
-					} elseif ( ! preg_match( '/^[1-9][0-9]*$/D', $text ) || strlen( $text ) > strlen( $maximum ) || ( strlen( $text ) === strlen( $maximum ) && strcmp( $text, $maximum ) > 0 ) ) {
-						$errors->add( $name, sprintf( '%sは正の整数IDで入力してください。', $name ) );
+					} elseif ( false === self::welcart_id( $value ) ) {
+						$label = 'individual_delivery_id' === $name ? '個別対応配送方法' : '個別対応送料';
+						$errors->add( $name, $label . 'を一覧から選択してください。' );
 					} else {
-						$clean[ $name ] = $text;
+						$clean[ $name ] = (string) $value;
 					}
 					break;
 				case 'enum':

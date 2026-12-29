@@ -66,9 +66,29 @@ final class Admin {
 			$saved[ (int) $saved_row['sku_meta_id'] ] = $saved_row;
 		}
 		wp_nonce_field( 'sosc_packing_product_' . $post->ID, 'sosc_packing_product_nonce' );
-		echo '<p><label><input type="checkbox" name="sosc_packing_cool" value="1" ' . checked( ! empty( $product['cool_required'] ), true, false ) . '> クール便必須</label>　';
-		echo '<label><input type="checkbox" name="sosc_packing_flat" value="1" ' . checked( ! empty( $product['keep_flat'] ), true, false ) . '> 天地固定</label></p>';
-		echo '<table class="widefat striped"><thead><tr><th scope="col">SKU</th><th scope="col">幅(mm)</th><th scope="col">奥行(mm)</th><th scope="col">高さ(mm)</th><th scope="col">マージン必要</th><th scope="col">マージン(mm)</th><th scope="col">重量(g)</th></tr></thead><tbody>';
+		$use_weight = '1' === (string) Settings::get( 'use_weight' );
+		$use_cool   = '1' === (string) Settings::get( 'use_cool' );
+		$use_flat   = '1' === (string) Settings::get( 'use_keep_flat' );
+		$use_margin = '1' === (string) Settings::get( 'use_margin' );
+		if ( $use_cool || $use_flat ) {
+			echo '<p>';
+			if ( $use_cool ) {
+				echo '<label><input type="checkbox" name="sosc_packing_cool" value="1" ' . checked( ! empty( $product['cool_required'] ), true, false ) . '> クール便必須</label>';
+			}
+			if ( $use_flat ) {
+				echo $use_cool ? '　' : '';
+				echo '<label><input type="checkbox" name="sosc_packing_flat" value="1" ' . checked( ! empty( $product['keep_flat'] ), true, false ) . '> 天地固定</label>';
+			}
+			echo '</p>';
+		}
+		echo '<table class="widefat striped"><thead><tr><th scope="col">SKU</th><th scope="col">幅(mm)</th><th scope="col">奥行(mm)</th><th scope="col">高さ(mm)</th>';
+		if ( $use_margin ) {
+			echo '<th scope="col">マージン必要</th><th scope="col">マージン(mm)</th>';
+		}
+		if ( $use_weight ) {
+			echo '<th scope="col">重量(g)</th>';
+		}
+		echo '</tr></thead><tbody>';
 		$dimension_labels = array(
 			'width'  => '幅',
 			'length' => '奥行',
@@ -82,13 +102,25 @@ final class Admin {
 				$input_id = 'sosc-packing-sku-' . $id . '-' . $field;
 				echo '<td><label class="screen-reader-text" for="' . esc_attr( $input_id ) . '">' . esc_html( $row['code'] . ' ' . $dimension_labels[ $field ] ) . '</label><input id="' . esc_attr( $input_id ) . '" class="small-text" type="number" min="1" max="10000" name="sosc_packing_skus[' . esc_attr( $id ) . '][' . esc_attr( $field ) . ']" value="' . esc_attr( $sku ? $sku[ $field ] : '' ) . '"></td>';
 			}
-			$margin_id = 'sosc-packing-sku-' . $id . '-margin';
-			$required  = ! empty( $sku['margin_required'] );
-			echo '<td><label><span class="screen-reader-text">' . esc_html( $row['code'] . ' マージン必要' ) . '</span><input type="checkbox" class="sosc-margin-toggle" aria-controls="' . esc_attr( $margin_id ) . '" name="sosc_packing_skus[' . esc_attr( $id ) . '][margin_required]" value="1" ' . checked( $required, true, false ) . '></label></td>';
-			echo '<td><label class="screen-reader-text" for="' . esc_attr( $margin_id ) . '">' . esc_html( $row['code'] . ' マージン' ) . '</label><input id="' . esc_attr( $margin_id ) . '" class="small-text" type="number" min="0" max="1000" name="sosc_packing_skus[' . esc_attr( $id ) . '][margin]" value="' . esc_attr( $sku ? $sku['margin'] : '0' ) . '" ' . disabled( ! $required, true, false ) . '></td>';
-			echo '<td>' . esc_html( $row['weight'] ) . '</td></tr>';
+			if ( $use_margin ) {
+				$margin_id = 'sosc-packing-sku-' . $id . '-margin';
+				$required  = ! empty( $sku['margin_required'] );
+				echo '<td><label><span class="screen-reader-text">' . esc_html( $row['code'] . ' マージン必要' ) . '</span><input type="checkbox" class="sosc-margin-toggle" aria-controls="' . esc_attr( $margin_id ) . '" name="sosc_packing_skus[' . esc_attr( $id ) . '][margin_required]" value="1" ' . checked( $required, true, false ) . '></label></td>';
+				echo '<td><label class="screen-reader-text" for="' . esc_attr( $margin_id ) . '">' . esc_html( $row['code'] . ' マージン' ) . '</label><input id="' . esc_attr( $margin_id ) . '" class="small-text" type="number" min="0" max="1000" name="sosc_packing_skus[' . esc_attr( $id ) . '][margin]" value="' . esc_attr( $sku ? $sku['margin'] : '0' ) . '" ' . disabled( ! $required, true, false ) . '></td>';
+			}
+			if ( $use_weight ) {
+				echo '<td>' . esc_html( $row['weight'] ) . '</td>';
+			}
+			echo '</tr>';
 		}
-		echo '</tbody></table><p class="description">重量はWelcart SKU設定を使用します。寸法は箱詰め対象SKUで必須です。</p>';
+		echo '</tbody></table><p class="description">';
+		if ( $use_weight ) {
+			echo '重量はWelcart SKU設定を使用します。';
+		}
+		echo '寸法は箱詰め対象SKUで必須です。</p>';
+		if ( ! $use_margin ) {
+			return;
+		}
 		wp_print_inline_script_tag(
 			'document.querySelectorAll(".sosc-margin-toggle").forEach(function (toggle) {
 				const field = document.getElementById(toggle.getAttribute("aria-controls"));
@@ -120,16 +152,18 @@ final class Admin {
 			self::set_product_save_error( 'データベースのトランザクションを開始できませんでした。' );
 			return;
 		}
-		$cool    = empty( $_POST['sosc_packing_cool'] ) ? 0 : 1;
-		$flat    = empty( $_POST['sosc_packing_flat'] ) ? 0 : 1;
-		$changed = $cool !== (int) ( $before['product']['cool_required'] ?? 0 )
-			|| $flat !== (int) ( $before['product']['keep_flat'] ?? 0 );
+		$old_cool = (int) ( $before['product']['cool_required'] ?? 0 );
+		$old_flat = (int) ( $before['product']['keep_flat'] ?? 0 );
+		$cool     = '1' === (string) Settings::get( 'use_cool' ) ? (int) ! empty( $_POST['sosc_packing_cool'] ) : $old_cool;
+		$flat     = '1' === (string) Settings::get( 'use_keep_flat' ) ? (int) ! empty( $_POST['sosc_packing_flat'] ) : $old_flat;
+		$changed  = $cool !== $old_cool || $flat !== $old_flat;
 		$saved   = array_column( $before['skus'], null, 'sku_meta_id' );
+		$use_margin = '1' === (string) Settings::get( 'use_margin' );
 		// Values are validated field-by-field below.
 		$rows = isset( $_POST['sosc_packing_skus'] ) && is_array( $_POST['sosc_packing_skus'] ) ? wp_unslash( $_POST['sosc_packing_skus'] ) : array(); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 		foreach ( $rows as $meta_id => $row ) {
 			$meta_id = self::csv_identifier( (string) $meta_id );
-			if ( false === $meta_id || ! is_array( $row ) || ! isset( $row['width'], $row['length'], $row['depth'] ) || ( ! empty( $row['margin_required'] ) && ! isset( $row['margin'] ) ) ) {
+			if ( false === $meta_id || ! is_array( $row ) || ! isset( $row['width'], $row['length'], $row['depth'] ) || ( $use_margin && ! empty( $row['margin_required'] ) && ! isset( $row['margin'] ) ) ) {
 				$wpdb->query( 'ROLLBACK' );
 				self::set_product_save_error( 'SKUの入力形式が不正です。' );
 				return;
@@ -171,14 +205,19 @@ final class Admin {
 				self::set_product_save_error( 'SKU寸法は3辺すべてを1～10000mmで入力してください。設定は保存していません。' );
 				return;
 			}
-			$margin_required = empty( $row['margin_required'] ) ? 0 : 1;
-			$margin          = isset( $row['margin'] ) && '' !== $row['margin'] ? self::csv_integer( $row['margin'], 0, 1000 ) : 0;
+			// Hidden controls are not submitted. Keep stored margins for later reactivation.
+			$margin_required = (int) ( $saved[ $meta_id ]['margin_required'] ?? 0 );
+			$margin          = (int) ( $saved[ $meta_id ]['margin'] ?? 0 );
+			if ( $use_margin ) {
+				$margin_required = empty( $row['margin_required'] ) ? 0 : 1;
+				$margin          = isset( $row['margin'] ) && '' !== $row['margin'] ? self::csv_integer( $row['margin'], 0, 1000 ) : 0;
+			}
 			if ( false === $margin ) {
 				$wpdb->query( 'ROLLBACK' );
 				self::set_product_save_error( '梱包マージンは0～1000mmの整数で入力してください。設定は保存していません。' );
 				return;
 			}
-			if ( $margin_required && ( $margin < 1 || $margin > 1000 || $width + 2 * $margin > 10000 || $length + 2 * $margin > 10000 || $depth + 2 * $margin > 10000 ) ) {
+			if ( $use_margin && $margin_required && ( $margin < 1 || $margin > 1000 || $width + 2 * $margin > 10000 || $length + 2 * $margin > 10000 || $depth + 2 * $margin > 10000 ) ) {
 				$wpdb->query( 'ROLLBACK' );
 				self::set_product_save_error( '梱包マージンは1～1000mmで、加算後の各辺が10000mm以下になるよう入力してください。設定は保存していません。' );
 				return;
@@ -316,7 +355,7 @@ final class Admin {
 					365
 				);
 			}
-			self::redirect_notice( is_wp_error( $result ) ? $result->get_error_message() : '外箱を保存しました。', is_wp_error( $result ) );
+			self::redirect_notice( is_wp_error( $result ) ? $result->get_error_message() : '外箱を保存しました。', is_wp_error( $result ), 'boxes' );
 		}
 		if ( 'delete_box' === $action ) {
 			global $wpdb;
@@ -527,8 +566,8 @@ final class Admin {
 		return true;
 	}
 
-	private static function redirect_notice( $message, $error ) {
-		$url = wp_get_referer();
+	private static function redirect_notice( $message, $error, $tab = '' ) {
+		$url = '' !== $tab ? self::tab_url( $tab ) : wp_get_referer();
 		$url = $url ? $url : self::tab_url( 'dashboard' );
 		wp_safe_redirect(
 			add_query_arg(
@@ -576,7 +615,7 @@ final class Admin {
 		// Welcart IDs can be zero. An empty selection is distinct from "0".
 		foreach ( array( 'delivery_method_id' => '配送方法', 'shipping_charge_id' => '送料' ) as $field => $label ) {
 			$raw = $_POST[ $field ] ?? null;
-			$values[ $field ] = '0' === $raw || 0 === $raw ? 0 : self::csv_identifier( $raw );
+			$values[ $field ] = Settings::welcart_id( $raw );
 			if ( false === $values[ $field ] || ! isset( $usces ) ) {
 				return new \WP_Error( 'invalid_shipping', 'Welcartの' . $label . 'を選択してください。' );
 			}

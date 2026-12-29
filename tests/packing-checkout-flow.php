@@ -132,6 +132,12 @@ try {
 	if ( ! is_array( $mixed ) || 'individual' !== $mixed['status'] || 'weight_over' !== $mixed['reason'] || 30100 !== $mixed['weight'] ) {
 		throw new RuntimeException( 'Individual-charge SKU weight was excluded from order limit.' );
 	}
+	sosc_set_value( 'packing_individual_delivery_id', '0' );
+	\ShonanOnline\ShortCode\Packing\WelcartIntegration::shipping( 880, $mixed_cart, $entry );
+	if ( 0 !== $usces->cart->entry['order']['delivery_method'] ) {
+		throw new RuntimeException( 'Individual delivery method zero was not applied.' );
+	}
+	$usces->cart->entry = $entry;
 	$wpdb->update( $sku_table, array( 'weight' => '-1' ), array( 'meta_id' => $individual_sku_id ) );
 	$invalid = ( new \ShonanOnline\ShortCode\Packing\Calculator() )->calculate( $mixed_cart, $entry );
 	if ( ! is_wp_error( $invalid ) || 'sku_weight_missing' !== $invalid->get_error_code() ) {
