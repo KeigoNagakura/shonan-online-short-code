@@ -54,6 +54,25 @@ try {
 	if ( 1 !== (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$prefix}sosc_packing_boxes" ) ) {
 		throw new RuntimeException( 'Unexpected box count.' );
 	}
+	$first = (int) $wpdb->get_var( "SELECT id FROM {$prefix}sosc_packing_boxes" );
+	$log = json_decode( $wpdb->get_var( "SELECT context FROM {$prefix}sosc_packing_logs WHERE reason_code='box_changed'" ), true );
+	if ( $first !== (int) $log['after']['id'] ) {
+		throw new RuntimeException( 'Wrong saved box in log.' );
+	}
+	foreach ( array( 'duplicate_box', 'delete_box' ) as $action ) {
+		$_POST['sosc_packing_action'] = $action;
+		$_POST['box_id'] = (string) $wpdb->get_var( "SELECT MAX(id) FROM {$prefix}sosc_packing_boxes" );
+		$_REQUEST = $_POST;
+		try {
+			Admin::handle_actions();
+			throw new RuntimeException( 'Missing box action redirect.' );
+		} catch ( UnexpectedValueException $redirect ) {
+			parse_str( wp_parse_url( $redirect->getMessage(), PHP_URL_QUERY ), $query );
+			if ( 'boxes' !== $query['tab'] || '0' !== $query['sosc_error'] ) {
+				throw new RuntimeException( 'Wrong tab for ' . $action );
+			}
+		}
+	}
 	$input = array( 'individual_delivery_id' => '0', 'individual_shipping_id' => '0' );
 	$result = Settings::save( $input );
 	if ( is_wp_error( $result ) ) {

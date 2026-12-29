@@ -33,9 +33,31 @@ final class Admin {
 	}
 
 	public static function register_product_hooks() {
+		add_filter( 'usces_filter_up_item_sku_meta_value', array( __CLASS__, 'retain_sku_weight' ) );
 		add_action( 'add_meta_boxes', array( __CLASS__, 'add_product_box' ) );
 		add_action( 'save_post', array( __CLASS__, 'save_product_box' ), 20, 2 );
 		add_action( 'admin_notices', array( __CLASS__, 'product_save_notice' ) );
+	}
+
+	/** Welcart replaces the entire row on a standard SKU edit, omitting weight. */
+	public static function retain_sku_weight( $values ) {
+		global $wpdb;
+		if ( array_key_exists( 'weight', $values ) || 'item_sku_ajax' !== ( $_POST['action'] ?? '' ) ) {
+			return $values;
+		}
+		$post_id = self::csv_identifier( $_POST['ID'] ?? '' );
+		$meta_id = self::csv_identifier( $_POST['skumetaid'] ?? '' );
+		if ( $post_id && $meta_id && current_user_can( 'wel_publish_products', $post_id ) ) {
+			$values['weight'] = $wpdb->get_var( $wpdb->prepare( "SELECT weight FROM {$wpdb->prefix}usces_skus WHERE post_id=%d AND meta_id=%d", $post_id, $meta_id ) );
+		}
+		return $values;
+	}
+
+	private static function product_edit_url( $post_id ) {
+		if ( ! current_user_can( 'edit_post', $post_id ) || ! current_user_can( 'wel_publish_products', $post_id ) ) {
+			return '';
+		}
+		return add_query_arg( array( 'page' => 'usces_itemedit', 'action' => 'edit', 'post' => $post_id ), admin_url( 'admin.php' ) );
 	}
 
 	public static function add_product_box() {
@@ -66,10 +88,16 @@ final class Admin {
 			$saved[ (int) $saved_row['sku_meta_id'] ] = $saved_row;
 		}
 		wp_nonce_field( 'sosc_packing_product_' . $post->ID, 'sosc_packing_product_nonce' );
-		$use_weight = '1' === (string) Settings::get( 'use_weight' );
-		$use_cool   = '1' === (string) Settings::get( 'use_cool' );
-		$use_flat   = '1' === (string) Settings::get( 'use_keep_flat' );
-		$use_margin = '1' === (string) Settings::get( 'use_margin' );
+		$editing = Settings::product_controls();
+		if ( ! $rows ) {
+			echo '<p>WelcartでSKUを登録し、商品画面を開き直すと、SKUごとの箱詰め設定を入力できます。</p>';
+		}
+		$use_weight = '1' === (string) $editing['use_weight'];
+		$use_cool   = '1' === (string) $editing['use_cool'];
+		$use_flat   = '1' === (string) $editing['use_keep_flat'];
+		$use_margin = '1' === (string) $editing['use_margin'];
+		// A product tab can remain open while another tab changes the basic settings.
+		echo '<input type="hidden" name="sosc_packing_controls" value="' . esc_attr( implode( ',', array_keys( array_filter( array( 'cool' => $use_cool, 'flat' => $use_flat, 'padding' => $use_margin ) ) ) ) ) . '">';
 		if ( $use_cool || $use_flat ) {
 			echo '<p>';
 			if ( $use_cool ) {
@@ -81,7 +109,7 @@ final class Admin {
 			}
 			echo '</p>';
 		}
-		echo '<table class="widefat striped"><thead><tr><th scope="col">SKU</th><th scope="col">幅(mm)</th><th scope="col">奥行(mm)</th><th scope="col">高さ(mm)</th>';
+		echo '<div style="position:relative;overflow-x:auto" tabindex="0" role="region" aria-label="SKU別の箱詰め設定"><table class="widefat striped"><thead><tr><th scope="col">SKU</th><th scope="col">幅(mm)</th><th scope="col">奥行(mm)</th><th scope="col">高さ(mm)</th>';
 		if ( $use_margin ) {
 			echo '<th scope="col">マージン必要</th><th scope="col">マージン(mm)</th>';
 		}
@@ -109,13 +137,14 @@ final class Admin {
 				echo '<td><label class="screen-reader-text" for="' . esc_attr( $margin_id ) . '">' . esc_html( $row['code'] . ' マージン' ) . '</label><input id="' . esc_attr( $margin_id ) . '" class="small-text" type="number" min="0" max="1000" name="sosc_packing_skus[' . esc_attr( $id ) . '][margin]" value="' . esc_attr( $sku ? $sku['margin'] : '0' ) . '" ' . disabled( ! $required, true, false ) . '></td>';
 			}
 			if ( $use_weight ) {
-				echo '<td>' . esc_html( $row['weight'] ) . '</td>';
+				$weight = Settings::sku_weight( $row['weight'] );
+				echo '<td><label><span class="screen-reader-text">' . esc_html( $row['code'] . ' 重量(g)' ) . '</span><input type="number" min="1" max="1000000" step="1" placeholder="未設定" name="sosc_packing_skus[' . esc_attr( $id ) . '][weight]" value="' . esc_attr( false === $weight ? '' : $weight ) . '" ' . disabled( ! current_user_can( 'wel_publish_products', $post->ID ), true, false ) . '></label></td>';
 			}
 			echo '</tr>';
 		}
-		echo '</tbody></table><p class="description">';
+		echo '</tbody></table></div><p class="description">';
 		if ( $use_weight ) {
-			echo '重量はWelcart SKU設定を使用します。';
+			echo '重量は1～1,000,000gの整数で入力します。空欄のSKUは重量を変更しません。';
 		}
 		echo '寸法は箱詰め対象SKUで必須です。</p>';
 		if ( ! $use_margin ) {
@@ -154,11 +183,15 @@ final class Admin {
 		}
 		$old_cool = (int) ( $before['product']['cool_required'] ?? 0 );
 		$old_flat = (int) ( $before['product']['keep_flat'] ?? 0 );
-		$cool     = '1' === (string) Settings::get( 'use_cool' ) ? (int) ! empty( $_POST['sosc_packing_cool'] ) : $old_cool;
-		$flat     = '1' === (string) Settings::get( 'use_keep_flat' ) ? (int) ! empty( $_POST['sosc_packing_flat'] ) : $old_flat;
+		$editing = Settings::product_controls();
+		$controls = isset( $_POST['sosc_packing_controls'] ) && is_string( $_POST['sosc_packing_controls'] )
+			? explode( ',', sanitize_text_field( wp_unslash( $_POST['sosc_packing_controls'] ) ) )
+			: array( 'cool', 'flat', 'padding' );
+		$cool = '1' === $editing['use_cool'] && in_array( 'cool', $controls, true ) ? (int) ! empty( $_POST['sosc_packing_cool'] ) : $old_cool;
+		$flat = '1' === $editing['use_keep_flat'] && in_array( 'flat', $controls, true ) ? (int) ! empty( $_POST['sosc_packing_flat'] ) : $old_flat;
 		$changed  = $cool !== $old_cool || $flat !== $old_flat;
 		$saved   = array_column( $before['skus'], null, 'sku_meta_id' );
-		$use_margin = '1' === (string) Settings::get( 'use_margin' );
+		$use_margin = '1' === $editing['use_margin'] && in_array( 'padding', $controls, true );
 		// Values are validated field-by-field below.
 		$rows = isset( $_POST['sosc_packing_skus'] ) && is_array( $_POST['sosc_packing_skus'] ) ? wp_unslash( $_POST['sosc_packing_skus'] ) : array(); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 		foreach ( $rows as $meta_id => $row ) {
@@ -168,9 +201,31 @@ final class Admin {
 				self::set_product_save_error( 'SKUの入力形式が不正です。' );
 				return;
 			}
-			$valid   = $wpdb->get_var( $wpdb->prepare( "SELECT meta_id FROM {$wpdb->prefix}usces_skus WHERE meta_id = %d AND post_id = %d", $meta_id, $post_id ) );
-			if ( ! $valid ) {
-				continue;
+			$sku = $wpdb->get_row( $wpdb->prepare( "SELECT code,weight FROM {$wpdb->prefix}usces_skus WHERE meta_id = %d AND post_id = %d FOR UPDATE", $meta_id, $post_id ) );
+			if ( ! $sku ) {
+				$wpdb->query( 'ROLLBACK' );
+				self::set_product_save_error( 'SKUを確認できませんでした。商品画面を開き直してください。' );
+				return;
+			}
+			if ( '1' === $editing['use_weight'] && isset( $row['weight'] ) && '' !== $row['weight'] ) {
+				$weight = Settings::sku_weight( $row['weight'] );
+				if ( false === $weight || ! current_user_can( 'wel_publish_products', $post_id ) ) {
+					$wpdb->query( 'ROLLBACK' );
+					self::set_product_save_error( 'SKU ' . $sku->code . ' の重量を保存できません。商品編集権限と1～1,000,000gの整数入力を確認してください。' );
+					return;
+				}
+				if ( $weight !== Settings::sku_weight( $sku->weight ) ) {
+					// Welcart's full-row replacement can reset price or stock. Only change weight.
+					$updated = $wpdb->update( $wpdb->prefix . 'usces_skus', array( 'weight' => $weight ), array( 'post_id' => $post_id, 'meta_id' => $meta_id ), array( '%d' ), array( '%d', '%d' ) );
+					if ( 1 !== $updated ) {
+						$wpdb->query( 'ROLLBACK' );
+						self::set_product_save_error( 'SKU ' . $sku->code . ' の重量を保存できませんでした。' );
+						return;
+					}
+					$before['weights'][ $meta_id ] = $sku->weight;
+					$weights[ $meta_id ] = $weight;
+					$changed = true;
+				}
 			}
 			$width  = isset( $row['width'] ) && '' !== $row['width'] ? self::csv_integer( $row['width'], 0, 10000 ) : 0;
 			$length = isset( $row['length'] ) && '' !== $row['length'] ? self::csv_integer( $row['length'], 0, 10000 ) : 0;
@@ -276,6 +331,9 @@ final class Admin {
 			'product' => $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . Database::table( 'products' ) . ' WHERE post_id=%d', $post_id ), ARRAY_A ),
 			'skus'    => $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM ' . Database::table( 'skus' ) . ' WHERE post_id=%d ORDER BY sku_meta_id', $post_id ), ARRAY_A ),
 		);
+		if ( ! empty( $weights ) ) {
+			$after['weights'] = $weights;
+		}
 		Database::log(
 			'product_skus_changed',
 			array(
@@ -304,22 +362,26 @@ final class Admin {
 			}
 			check_admin_referer( 'sosc_packing_individual' );
 			$result = self::update_individual();
-			self::redirect_notice( is_wp_error( $result ) ? $result->get_error_message() : '個別対応を更新しました。', is_wp_error( $result ) );
+			$tab = isset( $_GET['page'] ) && 'sosc_packing_individual' === $_GET['page'] ? 'order_list' : 'individual';
+			self::redirect_notice( is_wp_error( $result ) ? $result->get_error_message() : '個別対応を更新しました。', is_wp_error( $result ), $tab );
 		}
 		if ( ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
 		check_admin_referer( 'sosc_packing_admin' );
 		if ( 'save_settings' === $action ) {
-			$before = Settings::all();
+			$before = Settings::editing();
+			if ( ! isset( $_POST['packing']['quantity_limit'] ) || ! is_array( $_POST['packing'] ) ) {
+				self::redirect_notice( '基本設定を受け取れませんでした。画面を開き直してください。', true, 'dashboard' );
+			}
 			// Settings::validate() sanitizes and range-checks every supported key.
-			$result = Settings::save( isset( $_POST['packing'] ) && is_array( $_POST['packing'] ) ? wp_unslash( $_POST['packing'] ) : array() ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+			$result = Settings::save( wp_unslash( $_POST['packing'] ), true ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 			if ( ! is_wp_error( $result ) ) {
 				Database::log(
-					'settings_changed',
+					'draft' === $result ? 'settings_draft_saved' : 'settings_changed',
 					array(
 						'before'   => $before,
-						'after'    => Settings::all(),
+						'after'    => Settings::editing(),
 						'reason'   => '基本設定画面から更新',
 						'user_id'  => get_current_user_id(),
 						'revision' => Settings::revision(),
@@ -330,7 +392,8 @@ final class Admin {
 					365
 				);
 			}
-			self::redirect_notice( is_wp_error( $result ) ? $result->get_error_message() : '設定を保存しました。', is_wp_error( $result ) );
+			$message = 'draft' === $result ? '基本設定を下書き保存しました。商品編集画面に反映しました。' : '基本設定を保存し、送料計算に反映しました。';
+			self::redirect_notice( is_wp_error( $result ) ? $result->get_error_message() : $message, is_wp_error( $result ), 'dashboard' );
 		}
 		if ( 'save_box' === $action ) {
 			global $wpdb;
@@ -338,7 +401,7 @@ final class Admin {
 			$before = $box_id ? $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . Database::table( 'boxes' ) . ' WHERE id=%d', $box_id ), ARRAY_A ) : null;
 			$result = self::save_box();
 			if ( ! is_wp_error( $result ) ) {
-				$saved_id = $box_id ? $box_id : (int) $wpdb->insert_id;
+				$saved_id = $box_id ? $box_id : (int) $result;
 				$after    = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . Database::table( 'boxes' ) . ' WHERE id=%d', $saved_id ), ARRAY_A );
 				Database::log(
 					'box_changed',
@@ -361,14 +424,16 @@ final class Admin {
 			global $wpdb;
 			$box_id = isset( $_POST['box_id'] ) && is_scalar( $_POST['box_id'] ) ? self::csv_identifier( (string) $_POST['box_id'] ) : false;
 			if ( false === $box_id ) {
-				self::redirect_notice( '削除対象の外箱IDが不正です。', true );
+				self::redirect_notice( '削除対象の外箱IDが不正です。', true, 'boxes' );
 			}
 			$before = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . Database::table( 'boxes' ) . ' WHERE id=%d', $box_id ), ARRAY_A );
 			$result = $wpdb->delete( Database::table( 'boxes' ), array( 'id' => $box_id ), array( '%d' ) );
 			if ( 1 !== $result ) {
-				self::redirect_notice( '削除対象の外箱が見つからないか、削除に失敗しました。', true );
+				self::redirect_notice( '削除対象の外箱が見つからないか、削除に失敗しました。', true, 'boxes' );
 			}
-			Settings::bump_revision();
+			if ( is_wp_error( Settings::bump_revision() ) ) {
+				self::redirect_notice( '外箱を削除しましたが、送料計算の設定を更新できませんでした。基本設定を再保存してください。', true, 'boxes' );
+			}
 			Database::log(
 				'box_deleted',
 				array(
@@ -382,7 +447,7 @@ final class Admin {
 				null,
 				365
 			);
-			self::redirect_notice( '外箱を削除しました。', false );
+			self::redirect_notice( '外箱を削除しました。', false, 'boxes' );
 		}
 		if ( 'duplicate_box' === $action ) {
 			$box_id = isset( $_POST['box_id'] ) && is_scalar( $_POST['box_id'] ) ? self::csv_identifier( (string) $_POST['box_id'] ) : false;
@@ -403,15 +468,15 @@ final class Admin {
 					365
 				);
 			}
-			self::redirect_notice( is_wp_error( $result ) ? $result->get_error_message() : '外箱を複製しました。複製した箱は無効状態です。', is_wp_error( $result ) );
+			self::redirect_notice( is_wp_error( $result ) ? $result->get_error_message() : '外箱を複製しました。複製した箱は無効状態です。', is_wp_error( $result ), 'boxes' );
 		}
 		if ( 'run_maintenance' === $action ) {
 			$result = Maintenance::run();
-			self::redirect_notice( is_wp_error( $result ) ? $result->get_error_message() : '保守処理を実行しました。', is_wp_error( $result ) );
+			self::redirect_notice( is_wp_error( $result ) ? $result->get_error_message() : '保守処理を実行しました。', is_wp_error( $result ), 'system' );
 		}
 		if ( 'resolve_settings_duplicate' === $action ) {
 			$result = self::resolve_settings_duplicate();
-			self::redirect_notice( is_wp_error( $result ) ? $result->get_error_message() : '重複設定を解決しました。', is_wp_error( $result ) );
+			self::redirect_notice( is_wp_error( $result ) ? $result->get_error_message() : '重複設定を解決しました。', is_wp_error( $result ), 'system' );
 		}
 	}
 
@@ -567,7 +632,7 @@ final class Admin {
 	}
 
 	private static function redirect_notice( $message, $error, $tab = '' ) {
-		$url = '' !== $tab ? self::tab_url( $tab ) : wp_get_referer();
+		$url = 'order_list' === $tab ? admin_url( 'admin.php?page=sosc_packing_individual' ) : ( '' !== $tab ? self::tab_url( $tab ) : wp_get_referer() );
 		$url = $url ? $url : self::tab_url( 'dashboard' );
 		wp_safe_redirect(
 			add_query_arg(
@@ -654,8 +719,9 @@ final class Admin {
 		if ( false === $result ) {
 			return new \WP_Error( 'box_save', '外箱を保存できませんでした。' );
 		}
-		Settings::bump_revision();
-		return true;
+		$saved_id = $id ?: (int) $wpdb->insert_id;
+		$revision = Settings::bump_revision();
+		return is_wp_error( $revision ) ? new \WP_Error( 'box_revision', '外箱は保存しましたが、送料計算の設定を更新できませんでした。基本設定を再保存してください。' ) : $saved_id;
 	}
 
 	private static function duplicate_box( $id ) {
@@ -684,7 +750,9 @@ final class Admin {
 			return new \WP_Error( 'box_duplicate_failed', '外箱を複製できませんでした。' );
 		}
 		$new_id = (int) $wpdb->insert_id;
-		Settings::bump_revision();
+		if ( is_wp_error( Settings::bump_revision() ) ) {
+			return new \WP_Error( 'box_revision', '外箱を複製しましたが、送料計算の設定を更新できませんでした。基本設定を再保存してください。' );
+		}
 		return $new_id;
 	}
 
@@ -698,19 +766,33 @@ final class Admin {
 
 	public static function dashboard() {
 		self::header( '' );
-		$readiness = Readiness::check();
+		$draft = Settings::draft();
+		$readiness = Readiness::check( $draft, $issues );
+		$active = Settings::enabled();
+		$status = $active ? '箱詰め送料計算は稼働中です。' : '箱詰め送料計算は開始していません。';
+		if ( $draft ) {
+			$status .= ' 表示中の基本設定は下書きです。' . ( $active ? '購入画面では適用済みの基本設定を使用します。' : '' );
+		}
+		echo '<div class="notice notice-info inline"><p><strong>' . esc_html( $status ) . '</strong></p>';
+		if ( $readiness->has_errors() ) {
+			echo '<p>不足があっても基本設定を保存できます。保存後、<a href="' . esc_url( self::tab_url( 'boxes' ) ) . '">外箱設定</a>と<a href="' . esc_url( self::tab_url( 'products' ) ) . '">商品設定状況</a>で不足を解消し、ここでもう一度保存してください。</p>';
+		} elseif ( $draft || ! $active ) {
+			echo '<p>必須設定は揃っています。「設定を保存」で送料計算に反映できます。</p>';
+		}
+		echo '</div>';
 		foreach ( $readiness->get_error_codes() as $code ) {
 			echo '<div class="notice notice-warning inline"><p>' . esc_html( $readiness->get_error_message( $code ) ) . '</p>';
 			$posts = $readiness->get_error_data( $code );
-			if ( is_array( $posts ) ) {
-				echo '<ul>';
+			if ( is_array( $posts ) && $posts ) {
+				echo '<details><summary>対象商品を確認（' . count( $posts ) . '商品）</summary><ul>';
 				foreach ( $posts as $post_id ) {
-					$url = get_edit_post_link( (int) $post_id );
+					$url = self::product_edit_url( (int) $post_id );
 					if ( $url ) {
-						echo '<li><a href="' . esc_url( $url ) . '">' . esc_html( get_the_title( (int) $post_id ) ) . '</a></li>';
+						$reason = implode( '、', array_unique( $issues[ $post_id ] ?? array() ) );
+						echo '<li><a href="' . esc_url( $url ) . '">' . esc_html( get_the_title( (int) $post_id ) ) . '</a> ' . esc_html( $reason ) . '</li>';
 					}
 				}
-				echo '</ul>';
+				echo '</ul></details>';
 			}
 			echo '</div>';
 		}
@@ -719,10 +801,7 @@ final class Admin {
 	}
 
 	public static function settings_form() {
-		$v = Settings::all();
-		if ( ! Settings::enabled() ) {
-			echo '<div class="notice notice-warning inline"><p>設定準備中です。外箱、商品・SKU、個別対応配送を登録し、基本設定の保存に成功すると箱詰め送料計算を開始します。</p></div>';
-		}
+		$v = Settings::editing();
 		echo '<form method="post">';
 		wp_nonce_field( 'sosc_packing_admin' );
 		echo '<input type="hidden" name="sosc_packing_action" value="save_settings"><table class="form-table">';
@@ -732,20 +811,32 @@ final class Admin {
 			'use_margin'    => '梱包マージンを利用する',
 			'use_keep_flat' => '天地固定を利用する',
 		) as $key => $label ) {
-			echo '<tr><th>' . esc_html( $label ) . '</th><td><label><input type="checkbox" name="packing[' . esc_attr( $key ) . ']" value="1" ' . checked( '1', $v[ $key ], false ) . '> 有効</label></td></tr>';
+			echo '<tr><th><label for="packing-' . esc_attr( $key ) . '">' . esc_html( $label ) . '</label></th><td><label><input id="packing-' . esc_attr( $key ) . '" type="checkbox" name="packing[' . esc_attr( $key ) . ']" value="1" ' . checked( '1', $v[ $key ], false ) . '> 有効</label></td></tr>';
 		}
 		foreach ( array(
 			'quantity_limit' => '同時購入数上限',
 		) as $key => $label ) {
-			echo '<tr><th><label for="packing-' . esc_attr( $key ) . '">' . esc_html( $label ) . '</label></th><td><input id="packing-' . esc_attr( $key ) . '" type="number" name="packing[' . esc_attr( $key ) . ']" value="' . esc_attr( $v[ $key ] ) . '"></td></tr>';
+			echo '<tr><th><label for="packing-' . esc_attr( $key ) . '">' . esc_html( $label ) . '</label></th><td><input id="packing-' . esc_attr( $key ) . '" type="number" min="1" max="200" required name="packing[' . esc_attr( $key ) . ']" value="' . esc_attr( $v[ $key ] ) . '"></td></tr>';
 		}
-		if ( '1' === $v['use_weight'] ) {
-			echo '<tr><th><label for="packing-weight_limit">重量上限(g)</label></th><td><input id="packing-weight_limit" type="number" name="packing[weight_limit]" value="' . esc_attr( $v['weight_limit'] ) . '"></td></tr>';
-		}
-		echo '<tr><th><label for="sosc-packing-individual-delivery-id">個別対応配送方法</label></th><td>' . wp_kses( self::delivery_select( 'packing[individual_delivery_id]', $v['individual_delivery_id'], 'sosc-packing-individual-delivery-id' ), self::select_allowed_html() ) . '</td></tr>';
-		echo '<tr><th><label for="sosc-packing-individual-shipping-id">個別対応送料</label></th><td>' . wp_kses( self::shipping_select( 'packing[individual_shipping_id]', $v['individual_shipping_id'], 'sosc-packing-individual-shipping-id' ), self::select_allowed_html() ) . '</td></tr>';
+		echo '<tr id="packing-weight-row"><th><label for="packing-weight_limit">重量上限(g)</label></th><td><input id="packing-weight_limit" type="number" min="1" max="1000000" required name="packing[weight_limit]" value="' . esc_attr( $v['weight_limit'] ) . '"><p class="description">各SKUの重量は商品編集画面の「箱詰め設定」で入力してください。</p></td></tr>';
+		wp_print_inline_script_tag(
+			'(function () {
+				const toggle = document.getElementById("packing-use_weight");
+				const field = document.getElementById("packing-weight_limit");
+				function syncWeight() {
+					field.disabled = !toggle.checked;
+					document.getElementById("packing-weight-row").style.display = toggle.checked ? "" : "none";
+				}
+				toggle.addEventListener("change", syncWeight);
+				window.addEventListener("pageshow", syncWeight);
+				syncWeight();
+			})();'
+		);
+		echo '<tr><th><label for="sosc-packing-individual-delivery-id">個別対応配送方法</label></th><td>' . wp_kses( self::delivery_select( 'packing[individual_delivery_id]', $v['individual_delivery_id'], 'sosc-packing-individual-delivery-id', false ), self::select_allowed_html() ) . '</td></tr>';
+		echo '<tr><th><label for="sosc-packing-individual-shipping-id">個別対応送料</label></th><td>' . wp_kses( self::shipping_select( 'packing[individual_shipping_id]', $v['individual_shipping_id'], 'sosc-packing-individual-shipping-id', false ), self::select_allowed_html() ) . '</td></tr>';
 		echo '<tr><th><label for="sosc-packing-individual-price-policy">個別対応送料方針</label></th><td><select id="sosc-packing-individual-price-policy" name="packing[individual_price_policy]"><option value="fixed" ' . selected( 'fixed', $v['individual_price_policy'], false ) . '>表示送料を確定額とする</option><option value="adjust" ' . selected( 'adjust', $v['individual_price_policy'], false ) . '>注文後に差額確認を行う</option></select></td></tr>';
 		echo '</table>';
+		echo '<p class="description">必須設定が揃っていれば送料計算に反映します。不足があれば基本設定を下書きとして保存し、商品編集画面の表示に反映します。</p>';
 		echo '<p class="submit"><button class="button button-primary" type="submit">設定を保存</button></p>';
 		echo '</form>';
 	}
@@ -785,7 +876,8 @@ final class Admin {
 	public static function products() {
 		global $wpdb;
 		self::header( '商品設定状況' );
-		$readiness = Readiness::check();
+		$readiness = Readiness::check( Settings::draft(), $issues );
+		echo '<p>不足を解消したら<a href="' . esc_url( self::tab_url( 'dashboard' ) ) . '">基本設定に戻って保存</a>してください。重量は商品編集画面の「箱詰め設定」で入力します。</p>';
 		$invalid_posts = array();
 		$global_problem = false;
 		foreach ( $readiness->get_error_codes() as $code ) {
@@ -821,8 +913,20 @@ final class Admin {
 		echo '<table class="widefat striped"><thead><tr><th>商品</th><th>SKU設定</th><th>状態</th><th></th></tr></thead><tbody>';
 		foreach ( $items as $item ) {
 			$sku_rows_complete = (int) $item->sku_count > 0 && (int) $item->sku_count === (int) $item->configured;
-			$status = ! $sku_rows_complete || isset( $invalid_posts[ (int) $item->ID ] ) ? '商品設定不足' : ( $global_problem ? '共通設定不足' : ( 'publish' === $item->post_status ? '設定済み' : 'SKU登録済み（公開時に要確認）' ) );
-			echo '<tr><td>' . esc_html( $item->post_title ) . '</td><td>' . esc_html( $item->configured . '/' . $item->sku_count ) . '</td><td>' . esc_html( $status ) . '</td><td><a href="' . esc_url( get_edit_post_link( $item->ID ) ) . '">編集</a></td></tr>';
+			$reasons = array_unique( $issues[ (int) $item->ID ] ?? array() );
+			if ( $reasons ) {
+				$status = implode( '、', array_slice( $reasons, 0, 3 ) );
+				if ( count( $reasons ) > 3 ) {
+					$status .= sprintf( '（ほか%d件。基本設定で全件確認）', count( $reasons ) - 3 );
+				}
+			} elseif ( isset( $invalid_posts[ (int) $item->ID ] ) ) {
+				$status = '外箱・配送先の送料を確認';
+			} elseif ( 'publish' !== $item->post_status ) {
+				$status = $sku_rows_complete ? 'SKU登録済み（公開時に要確認）' : '公開時に要確認';
+			} else {
+				$status = ! (int) $item->sku_count ? 'SKU未登録' : ( $global_problem ? '共通設定不足' : '商品設定の不足なし' );
+			}
+			echo '<tr><td>' . esc_html( $item->post_title ) . '</td><td>' . esc_html( $item->configured . '/' . $item->sku_count ) . '</td><td>' . esc_html( $status ) . '</td><td><a href="' . esc_url( self::product_edit_url( (int) $item->ID ) ) . '">編集</a></td></tr>';
 		}
 		echo '</tbody></table>';
 		self::pagination( $page_number, (int) ceil( $total_items / $per_page ) );
@@ -1286,6 +1390,9 @@ final class Admin {
 
 	public static function reference() {
 		self::header( '箱詰め参考計算' );
+		if ( Settings::draft() ) {
+			echo '<p>参考計算には適用済みの基本設定を使用します。下書きは反映されません。</p>';
+		}
 		$result = null;
 		$lines  = isset( $_POST['reference_items'] ) ? sanitize_textarea_field( wp_unslash( $_POST['reference_items'] ) ) : '';
 		if ( isset( $_POST['sosc_reference_calculate'] ) ) {
@@ -1309,7 +1416,7 @@ final class Admin {
 				if ( ! is_wp_error( $result ) ) {
 					$pref     = isset( $_POST['reference_pref'] ) ? sanitize_text_field( wp_unslash( $_POST['reference_pref'] ) ) : '';
 					$country  = isset( $_POST['reference_country'] ) ? strtoupper( sanitize_text_field( wp_unslash( $_POST['reference_country'] ) ) ) : 'JP';
-					$delivery = isset( $_POST['reference_delivery'] ) && is_scalar( $_POST['reference_delivery'] ) ? self::csv_identifier( (string) $_POST['reference_delivery'] ) : false;
+					$delivery = Settings::welcart_id( $_POST['reference_delivery'] ?? null );
 					if ( false === $delivery ) {
 						$result = new \WP_Error( 'invalid_reference_delivery', '配送方法のIDが不正です。' );
 					}
@@ -1349,7 +1456,11 @@ final class Admin {
 			echo '<div class="notice notice-error inline"><p>' . esc_html( '日次保守処理を予約できませんでした: ' . $schedule_error ) . '</p></div>';
 		}
 		$log_count = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . Database::table( 'logs' ) );
-		echo '<table class="widefat striped"><tbody><tr><th>DBスキーマ</th><td>' . esc_html( get_option( 'sosc_packing_db_version', '未作成' ) ) . '</td></tr><tr><th>BoxPacker</th><td>' . ( class_exists( '\\DVDoug\\BoxPacker\\Packer' ) ? '3.12.1 読込済み' : '<strong>未読込</strong>' ) . '</td></tr><tr><th>Welcart</th><td>' . ( defined( 'USCES_VERSION' ) ? esc_html( USCES_VERSION ) : '未検出' ) . '</td></tr><tr><th>最終Cron成功</th><td>' . esc_html( get_option( 'sosc_packing_last_cron_success', '未実行' ) ) . '</td></tr><tr><th>ログ件数</th><td>' . esc_html( $log_count ) . '</td></tr></tbody></table>';
+		$library = Settings::enabled() ? '読込エラー（配布ファイルを確認してください）' : '待機中（送料計算の開始時に読み込みます）';
+		if ( class_exists( '\\DVDoug\\BoxPacker\\Packer' ) ) {
+			$library = '読込済み';
+		}
+		echo '<table class="widefat striped"><tbody><tr><th>DBスキーマ</th><td>' . esc_html( get_option( 'sosc_packing_db_version', '未作成' ) ) . '</td></tr><tr><th>BoxPacker</th><td>' . esc_html( $library ) . '</td></tr><tr><th>Welcart</th><td>' . ( defined( 'USCES_VERSION' ) ? esc_html( USCES_VERSION ) : '未検出' ) . '</td></tr><tr><th>最終Cron成功</th><td>' . esc_html( get_option( 'sosc_packing_last_cron_success', '未実行' ) ) . '</td></tr><tr><th>ログ件数</th><td>' . esc_html( $log_count ) . '</td></tr></tbody></table>';
 		$logs = $wpdb->get_results( 'SELECT * FROM ' . Database::table( 'logs' ) . ' ORDER BY created_at DESC,id DESC LIMIT 100' );
 		echo '<h2>直近の計算・運用ログ</h2><table class="widefat striped"><thead><tr><th>日時</th><th>レベル</th><th>理由</th><th>受注</th><th>内容</th></tr></thead><tbody>';
 		foreach ( $logs as $log ) {
@@ -1375,7 +1486,7 @@ final class Admin {
 		echo '<tr><td>梱包マージン</td><td>緩衝材などに必要な余裕を商品寸法へ加算する値です。有効時は実寸にマージンを加えた大きさで判定します。</td></tr>';
 		echo '<tr><td>天地固定</td><td>商品を横倒しにせず、指定した上下方向を保ったまま箱へ入れる条件です。</td></tr>';
 		echo '<tr><td>クール必須</td><td>冷蔵・冷凍など、クール便対応の外箱と配送方法を必要とする商品条件です。</td></tr>';
-		echo '<tr><td>個別対応配送</td><td>設定不足、数量・重量上限超過、計算不能など、自動箱詰めできない注文に適用する配送方法です。</td></tr>';
+		echo '<tr><td>個別対応配送</td><td>数量・重量上限超過、計算不能など、自動箱詰めできない注文に適用する配送方法です。</td></tr>';
 		echo '<tr><td>参考計算</td><td>入力した商品・SKUと数量で箱詰め結果を確認する管理者向け試算です。実際の受注結果は変更しません。</td></tr>';
 		echo '<tr><td>設定リビジョン</td><td>箱詰め条件の変更世代を表す内部番号です。設定変更後に古い計算結果を再利用しないために使用します。</td></tr>';
 		echo '</tbody></table>';
@@ -1403,14 +1514,14 @@ final class Admin {
 		echo '<table class="widefat striped"><thead><tr><th>設定・操作</th><th>説明</th></tr></thead><tbody>';
 		echo '<tr><td>商品共通設定</td><td>商品が箱詰め対象か、クール必須かなど、商品内のSKUに共通する条件です。</td></tr>';
 		echo '<tr><td>SKU寸法</td><td>商品の幅・長さ・高さです。箱詰め対象SKUでは必須で、梱包マージンが有効な場合は加算後の寸法を使用します。</td></tr>';
-		echo '<tr><td>SKU重量</td><td>WelcartのSKU重量を使用します。重量判定が有効な場合に必須です。</td></tr>';
+		echo '<tr><td>SKU重量</td><td>商品編集画面の「箱詰め設定」で入力し、WelcartのSKU重量に保存します。重量判定が有効な場合に必須です。</td></tr>';
 		echo '<tr><td>CSVを事前チェック</td><td>CSVを保存する前に全行の形式と設定内容を検証します。エラーが1件でもある場合は保存できません。</td></tr>';
 		echo '<tr><td>CSV取込の確定</td><td>事前チェックした同じファイルを一括保存します。事前チェック後にファイル、SKU、箱詰め設定が変わった場合は、もう一度事前チェックが必要です。</td></tr>';
 		echo '</tbody></table>';
 		echo '<h2>固定設定</h2>';
 		echo '<p>次の値は安全性と運用基準を統一するため変更できません。</p>';
 		echo '<table class="widefat striped"><thead><tr><th>項目</th><th>固定値</th><th>説明</th></tr></thead><tbody>';
-		echo '<tr><td>箱詰め送料計算</td><td>準備完了後は常時利用</td><td>「その他」でWelcart箱詰め設定を有効にし、必須設定を登録して基本設定の保存に成功すると送料計算を開始します。設定不足の間は開始しません。</td></tr>';
+		echo '<tr><td>箱詰め送料計算</td><td>準備完了後は常時利用</td><td>「その他」でWelcart箱詰め設定を有効にし、基本設定を保存します。不足があれば下書きとなります。外箱・商品設定を整えた後、基本設定を再保存して反映します。</td></tr>';
 		echo '<tr><td>SKU行数上限</td><td>' . esc_html( Settings::FIXED_SKU_LIMIT ) . '行</td><td>1回の計算で扱うSKU行数の上限です。超過時は個別対応配送へ切り替えます。</td></tr>';
 		echo '<tr><td>注意時間</td><td>' . esc_html( Settings::FIXED_ATTENTION_HOURS ) . '時間</td><td>個別対応が未処理のまま経過した場合に注意対象とする時間です。</td></tr>';
 		echo '<tr><td>長期滞留時間</td><td>' . esc_html( Settings::FIXED_OVERDUE_HOURS ) . '時間</td><td>個別対応を長期滞留として扱う時間です。</td></tr>';
@@ -1540,9 +1651,9 @@ final class Admin {
 		);
 	}
 
-	private static function delivery_select( $name, $selected_value, $id = '' ) {
+	private static function delivery_select( $name, $selected_value, $id = '', $required = true ) {
 		global $usces;
-		$html = '<select required' . ( $id ? ' id="' . esc_attr( $id ) . '"' : '' ) . ' name="' . esc_attr( $name ) . '"><option value="">選択してください</option>';
+		$html = '<select' . ( $required ? ' required' : '' ) . ( $id ? ' id="' . esc_attr( $id ) . '"' : '' ) . ' name="' . esc_attr( $name ) . '"><option value="">選択してください</option>';
 		$rows = isset( $usces->options['delivery_method'] ) ? (array) $usces->options['delivery_method'] : array();
 		foreach ( $rows as $row ) {
 			if ( ! isset( $row['id'] ) ) {
@@ -1553,9 +1664,9 @@ final class Admin {
 		return $html . '</select>';
 	}
 
-	private static function shipping_select( $name, $selected_value, $id = '' ) {
+	private static function shipping_select( $name, $selected_value, $id = '', $required = true ) {
 		global $usces;
-		$html = '<select required' . ( $id ? ' id="' . esc_attr( $id ) . '"' : '' ) . ' name="' . esc_attr( $name ) . '"><option value="">選択してください</option>';
+		$html = '<select' . ( $required ? ' required' : '' ) . ( $id ? ' id="' . esc_attr( $id ) . '"' : '' ) . ' name="' . esc_attr( $name ) . '"><option value="">選択してください</option>';
 		$rows = isset( $usces->options['shipping_charge'] ) ? (array) $usces->options['shipping_charge'] : array();
 		foreach ( $rows as $row ) {
 			if ( ! isset( $row['id'] ) ) {

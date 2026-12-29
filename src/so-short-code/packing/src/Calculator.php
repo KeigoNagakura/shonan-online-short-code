@@ -148,7 +148,8 @@ final class Calculator {
 				$boxes,
 				function ( $box ) use ( $country, $pref ) {
 					global $usces;
-					if ( false === $usces->get_delivery_method_index( $box->delivery_method_id ) ) {
+					$method_index = $usces->get_delivery_method_index( $box->delivery_method_id );
+					if ( false === $method_index || $method_index < 0 ) {
 						return false;
 					}
 					try {

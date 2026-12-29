@@ -12,7 +12,8 @@ final class Readiness {
 		return is_numeric( $amount ) && is_finite( (float) $amount ) && (float) $amount >= 0;
 	}
 
-	public static function check( $settings = null ) {
+	public static function check( $settings = null, &$issues = null ) {
+		$issues = array();
 		global $wpdb, $usces;
 		$settings = is_array( $settings ) ? $settings : Settings::all();
 		$errors   = new \WP_Error();
@@ -28,14 +29,15 @@ final class Readiness {
 		$valid_boxes = array();
 		foreach ( $boxes as $box ) {
 			$charge_index = $usces->get_shipping_charge_index( $box->shipping_charge_id );
-			if ( false !== $usces->get_delivery_method_index( $box->delivery_method_id ) && false !== $charge_index && self::has_shipping_destination( $usces->options['shipping_charge'][ $charge_index ] ?? array() ) ) {
+			$method_index = $usces->get_delivery_method_index( $box->delivery_method_id );
+			if ( false !== $method_index && $method_index >= 0 && false !== $charge_index && $charge_index >= 0 && self::has_shipping_destination( $usces->options['shipping_charge'][ $charge_index ] ?? array() ) ) {
 				$valid_boxes[] = $box;
 			}
 		}
 		if ( ! $valid_boxes ) {
 			$errors->add( 'boxes_missing', '有効な外箱を1件以上登録してください。' );
 		}
-		$skus = $wpdb->get_results( "SELECT s.meta_id,s.post_id,s.weight FROM {$wpdb->prefix}usces_skus s INNER JOIN {$wpdb->posts} p ON p.ID=s.post_id WHERE p.post_mime_type='item' AND p.post_status='publish'" );
+		$skus = $wpdb->get_results( "SELECT s.meta_id,s.post_id,s.code,s.weight FROM {$wpdb->prefix}usces_skus s INNER JOIN {$wpdb->posts} p ON p.ID=s.post_id WHERE p.post_mime_type='item' AND p.post_status='publish'" );
 		if ( ! is_array( $skus ) || '' !== $wpdb->last_error ) {
 			$errors->add( 'skus_read_failed', '公開中SKUを確認できませんでした。データベースの状態を確認してください。' );
 			return $errors;
@@ -76,8 +78,11 @@ final class Readiness {
 			if ( method_exists( $usces, 'getItemDivision' ) && 'shipped' !== $usces->getItemDivision( $sku->post_id ) ) {
 				continue;
 			}
+			$sku_label = 'SKU ' . $sku->code . ' ';
+			$no_weight = '1' === (string) $settings['use_weight'] && false === Settings::sku_weight( $sku->weight );
 			if ( method_exists( $usces, 'getItemIndividualSCharge' ) && $usces->getItemIndividualSCharge( $sku->post_id ) ) {
-				if ( '1' === (string) $settings['use_weight'] && false === Settings::sku_weight( $sku->weight ) ) {
+				if ( $no_weight ) {
+					$issues[ $sku->post_id ][] = $sku_label . '重量未設定（Welcart）';
 					++$missing;
 					$missing_posts[] = (int) $sku->post_id;
 				}
@@ -86,7 +91,18 @@ final class Readiness {
 			$config         = isset( $configs[ (int) $sku->post_id . ':' . (int) $sku->meta_id ] ) ? $configs[ (int) $sku->post_id . ':' . (int) $sku->meta_id ] : null;
 			$margin         = $config && '1' === (string) $settings['use_margin'] && $config->margin_required ? (int) $config->margin : 0;
 			$invalid_margin = $config && ( $margin < 0 || $margin > 1000 || ( $config->margin_required && '1' === (string) $settings['use_margin'] && $margin < 1 ) || $config->width + 2 * $margin > 10000 || $config->length + 2 * $margin > 10000 || $config->depth + 2 * $margin > 10000 );
-			if ( ! $config || $invalid_margin || ( '1' === (string) $settings['use_weight'] && false === Settings::sku_weight( $sku->weight ) ) ) {
+			if ( ! $config || $invalid_margin || $no_weight ) {
+				$fields = array();
+				if ( ! $config ) {
+					$fields[] = '寸法';
+				}
+				if ( $invalid_margin ) {
+					$fields[] = 'マージン';
+				}
+				if ( $no_weight ) {
+					$fields[] = '重量（Welcart）';
+				}
+				$issues[ $sku->post_id ][] = $sku_label . implode( '・', $fields ) . 'を確認';
 				++$missing;
 				$missing_posts[] = (int) $sku->post_id;
 				continue;
@@ -94,6 +110,7 @@ final class Readiness {
 			$product = $products[ (int) $sku->post_id ] ?? null;
 			if ( ! self::sku_fits_any_box( $config, $product, $settings, $valid_boxes, $usces ) ) {
 				++$unpackable;
+				$issues[ $sku->post_id ][] = $sku_label . '収納できる外箱なし';
 				$unpackable_posts[] = (int) $sku->post_id;
 				continue;
 			}
@@ -101,6 +118,7 @@ final class Readiness {
 				if ( ! self::sku_fits_any_box( $config, $product, $settings, $valid_boxes, $usces, $destination ) ) {
 					$missing_regions[ implode( ' / ', $destination ) ] = true;
 					$missing_region_posts[ (int) $sku->post_id ] = true;
+					$issues[ $sku->post_id ][] = $sku_label . '配送先の送料不足';
 				}
 			}
 		}
@@ -141,7 +159,7 @@ final class Readiness {
 		foreach ( $boxes as $box ) {
 			$method_index = $usces->get_delivery_method_index( $box->delivery_method_id );
 			$charge_index = $usces->get_shipping_charge_index( $box->shipping_charge_id );
-			if ( false === $method_index || false === $charge_index || ! self::has_shipping_destination( $usces->options['shipping_charge'][ $charge_index ] ?? array() ) ) {
+			if ( false === $method_index || $method_index < 0 || false === $charge_index || $charge_index < 0 || ! self::has_shipping_destination( $usces->options['shipping_charge'][ $charge_index ] ?? array() ) ) {
 				continue;
 			}
 			if ( $needs_cool && empty( $usces->options['delivery_method'][ $method_index ]['cool_category'] ) ) {
