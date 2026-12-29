@@ -59,6 +59,46 @@ try {
 	if ( ! is_wp_error( $save_box->invoke( null ) ) ) {
 		throw new RuntimeException( 'Malformed box delivery method ID was accepted.' );
 	}
+	global $usces, $wpdb;
+	$original_db = $wpdb;
+	$original_options = $usces->options;
+	try {
+		$usces->options['delivery_method'] = array( array( 'id' => 0 ), array( 'id' => 2 ) );
+		$usces->options['shipping_charge'] = array( array( 'id' => 3 ), array( 'id' => 0 ) );
+		// Capture the insert and stop before the settings revision is changed.
+		$wpdb = new class {
+			public $prefix = 'test_';
+			public $row;
+			public function insert( $table, $data ) {
+				$this->row = $data;
+				return false;
+			}
+		};
+		foreach ( array( array( 0, 0 ), array( 0, 3 ), array( 2, 0 ), array( 2, 3 ) ) as list( $delivery, $charge ) ) {
+			$_POST['delivery_method_id'] = (string) $delivery;
+			$_POST['shipping_charge_id'] = (string) $charge;
+			$result = $save_box->invoke( null );
+			if ( 'box_save' !== $result->get_error_code() || $delivery !== $wpdb->row['delivery_method_id'] || $charge !== $wpdb->row['shipping_charge_id'] ) {
+				throw new RuntimeException( 'Valid Welcart selection rejected: ' . $result->get_error_message() );
+			}
+		}
+		foreach ( array( 'delivery_method_id', 'shipping_charge_id', 'inner_width', 'inner_length', 'inner_depth', 'priority' ) as $field ) {
+			$valid = $_POST[ $field ];
+			$is_id = in_array( $field, array( 'delivery_method_id', 'shipping_charge_id' ), true );
+			foreach ( $is_id ? array( '', '-1', '01', '999', '1x' ) : array( '0', '10001' ) as $bad ) {
+				$_POST[ $field ] = $bad;
+				$wpdb->row = null;
+				$result = $save_box->invoke( null );
+				if ( ! is_wp_error( $result ) || null !== $wpdb->row ) {
+					throw new RuntimeException( 'Invalid box field accepted: ' . $field );
+				}
+			}
+			$_POST[ $field ] = $valid;
+		}
+	} finally {
+		$wpdb = $original_db;
+		$usces->options = $original_options;
+	}
 } finally {
 	$_POST = $original_post;
 }
